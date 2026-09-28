@@ -310,10 +310,15 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
                                   "University account."
             })
         if self.kind == self.Kind.STUDENT and not self.is_university_email(self.email):
-            # External mentors and partners are invited explicitly and are
-            # exempt; a student account must be on a University domain.
+            # Staff, alumni and external partners arrive by invitation and are
+            # exempt -- they have a different `kind`. A student account is not,
+            # and no invitation overrides this: that a member is a student here
+            # is the one claim the platform makes about them, and it rests on
+            # the mailbox rather than on somebody vouching.
             raise ValidationError({
-                "email": "A student account must use a University email address."
+                "email": "A student account must use a University email address. "
+                         "For staff, alumni or external partners, set the account "
+                         "type accordingly."
             })
 
     @staticmethod

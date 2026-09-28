@@ -436,6 +436,36 @@ class TestInvitations:
         with pytest.raises(DomainRuleViolation):
             peek_invitation(first)
 
+    def test_a_student_invitation_needs_a_university_address(self, advisor):
+        """
+        The bug this exists to prevent: a steward could issue a student
+        invitation to any address, and the invitee would hit a wall at
+        acceptance that they could neither understand nor fix. The service
+        exempted invitations from the domain rule; `User.clean` did not.
+        """
+        with pytest.raises(DomainRuleViolation) as exc:
+            invite(email="someone@gmail.com", invited_by=advisor,
+                   kind=User.Kind.STUDENT)
+        assert exc.value.code == "student_needs_university_email"
+        # It has to name the way out, or the steward just tries again.
+        assert "external partner" in str(exc.value.detail).lower()
+
+    def test_a_student_invitation_to_a_university_address_is_fine(self, advisor):
+        invitation = invite(email="new.student@students.ouk.ac.ke",
+                            invited_by=advisor, kind=User.Kind.STUDENT)
+        assert invitation.kind == User.Kind.STUDENT
+
+    def test_the_same_address_is_fine_as_an_external_partner(self, advisor):
+        """The remedy the error message points at has to actually work."""
+        invite(email="someone@gmail.com", invited_by=advisor,
+               kind=User.Kind.EXTERNAL, role=RoleGrant.Role.PLATFORM_MAINTAINER)
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+
+        user = accept_invitation(token=token, full_name="Somebody External")
+        assert user.email == "someone@gmail.com"
+        assert user.kind == User.Kind.EXTERNAL
+        assert user.has_role(RoleGrant.Role.PLATFORM_MAINTAINER)
+
     def test_inviting_an_existing_member_is_refused(self, advisor, student):
         with pytest.raises(DomainRuleViolation) as exc:
             invite(email=student.email, invited_by=advisor)

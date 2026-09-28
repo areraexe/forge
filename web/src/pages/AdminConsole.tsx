@@ -436,6 +436,7 @@ function Members() {
 
 function Invitations() {
   const { data, isLoading } = useInvitations();
+  const { data: reference } = useReference();
   const { invite, resendInvitation, revokeInvitation } = useAdminMutations();
   const [form, setForm] = useState({
     email: "",
@@ -449,6 +450,16 @@ function Invitations() {
 
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
     setForm((current) => ({ ...current, [key]: event.target.value }));
+
+  const domains = reference?.identity?.university_email_domains ?? [];
+  const isUniversityAddress =
+    form.email.includes("@") &&
+    domains.some((d) => {
+      const host = form.email.split("@").pop()?.toLowerCase() ?? "";
+      return host === d.toLowerCase() || host.endsWith(`.${d.toLowerCase()}`);
+    });
+  const studentNeedsUniversityEmail =
+    form.kind === "student" && form.email.includes("@") && !isUniversityAddress;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,380px)_1fr] items-start">
@@ -475,6 +486,21 @@ function Invitations() {
           <Field label="Email address" required>
             <Input type="email" value={form.email} onChange={set("email")} />
           </Field>
+
+          {/*
+            Caught here rather than when the invitee clicks the link. A student
+            account has to be on a University domain — that is the one claim
+            the platform makes about its members — and failing at acceptance
+            blames somebody who did nothing wrong and cannot fix it.
+          */}
+          {studentNeedsUniversityEmail ? (
+            <p className="rounded-lg border border-ember-300 bg-ember-50 px-3.5 py-2.5 text-sm text-ember-800 dark:border-ember-700 dark:bg-ember-700/15 dark:text-ember-200">
+              That is not a University address, so it cannot become a student
+              account — students register themselves. Choose{" "}
+              <strong>External partner</strong>, <strong>University staff</strong>{" "}
+              or <strong>Alumnus</strong> instead.
+            </p>
+          ) : null}
           <Field label="Name" hint="Optional — they can set it themselves.">
             <Input value={form.full_name} onChange={set("full_name")} />
           </Field>
@@ -516,7 +542,7 @@ function Invitations() {
           <Button
             className="w-full"
             loading={invite.isPending}
-            disabled={!form.email.trim()}
+            disabled={!form.email.trim() || studentNeedsUniversityEmail}
             icon={<Send className="size-4" aria-hidden />}
             onClick={async () => {
               setError(null);

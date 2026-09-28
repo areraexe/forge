@@ -144,6 +144,53 @@ export type ForgeError = {
   fieldErrors: Record<string, string>;
 };
 
+/** Field names as a person would say them, for messages. */
+const FIELD_LABELS: Record<string, string> = {
+  email: "email address",
+  recovery_email: "personal email address",
+  full_name: "name",
+  public_slug: "portfolio address",
+  password: "password",
+  new_password: "new password",
+  current_password: "current password",
+  programme_id: "programme",
+  year_of_study: "year of study",
+  discipline_area_ids: "discipline areas",
+  licence: "licence",
+  token: "invitation link",
+  statement: "statement",
+  description: "description",
+  reasons: "reasons",
+  rationale: "rationale",
+  ai_assistance_note: "AI disclosure",
+  blocked_reason: "blocked reason",
+  alt_text: "alternative text",
+  demonstration_url: "demonstration link",
+};
+
+function describeFieldErrors(fieldErrors: Record<string, string>): string {
+  const entries = Object.entries(fieldErrors);
+  if (entries.length === 0) return "Something about that was not accepted.";
+
+  // One problem: just say it. The field name would usually be redundant with
+  // the sentence the server already wrote.
+  if (entries.length === 1) {
+    const [field, message] = entries[0];
+    const label = FIELD_LABELS[field] ?? field.replace(/_/g, " ");
+    return message.toLowerCase().includes(label.toLowerCase())
+      ? message
+      : `${capitalise(label)}: ${message}`;
+  }
+
+  return entries
+    .map(([field, message]) => `${capitalise(FIELD_LABELS[field] ?? field.replace(/_/g, " "))}: ${message}`)
+    .join(" ");
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function toForgeError(error: unknown): ForgeError {
   const fallback: ForgeError = {
     code: "unknown",
@@ -177,9 +224,17 @@ export function toForgeError(error: unknown): ForgeError {
     const formMessage = fieldErrors.__all__ ?? fieldErrors.detail ?? "";
     delete fieldErrors.__all__;
     delete fieldErrors.detail;
+
     return {
       code,
-      message: formMessage || "Please check the highlighted fields.",
+      // The message spells out what is wrong rather than saying "check the
+      // highlighted fields". That wording assumed the form renders an error
+      // beside every field it can receive one for, and some do not — worse,
+      // the field at fault is sometimes not on the form at all. Accepting an
+      // invitation could fail on `email`, which the invitee cannot see or
+      // change, and the screen said only "please check the highlighted
+      // fields" with nothing highlighted.
+      message: formMessage || describeFieldErrors(fieldErrors),
       fieldErrors,
     };
   }

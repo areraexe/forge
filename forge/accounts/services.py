@@ -120,7 +120,14 @@ def register_student(
     Returns (user, password). The caller must not log or return the password.
     """
     email = email.lower().strip()
-    domain_exempt = kind != User.Kind.STUDENT or invitation is not None
+    # An invitation exempts staff, alumni and partners from the domain rule --
+    # that is what invitations are for. It does NOT exempt a student account:
+    # "this person is a student here" is the one claim the platform makes about
+    # its members, and a steward vouching cannot substitute for the mailbox.
+    # `User.clean` enforces the same rule, and an earlier version of this line
+    # disagreed with it, so a student invitation could be issued and then never
+    # accepted.
+    domain_exempt = kind != User.Kind.STUDENT
     if not domain_exempt and not User.is_university_email(email):
         raise DomainRuleViolation(
             "FORGE is open to members of the Open University of Kenya. Register "
@@ -594,6 +601,18 @@ def invite(
     if User.objects.filter(email=email).exists():
         raise DomainRuleViolation("That address already has a FORGE account.",
                                   code="already_member")
+
+    # Caught here rather than when the invitee clicks the link. The steward is
+    # the one who can fix it, and failing at acceptance blames somebody who did
+    # nothing wrong and cannot do anything about it.
+    if kind == User.Kind.STUDENT and not User.is_university_email(email):
+        raise DomainRuleViolation(
+            f"{email} is not a University address, so it cannot become a student "
+            f"account -- students register themselves with their University "
+            f"email. If this person is staff, an alumnus or an external partner, "
+            f"invite them as one of those instead.",
+            code="student_needs_university_email",
+        )
 
     existing = Invitation.objects.filter(email=email,
                                          status=Invitation.Status.PENDING).first()
