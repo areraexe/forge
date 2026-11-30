@@ -48,6 +48,8 @@ class AuditEvent(UUIDModel, ImmutableModel):
         CONTRIBUTION_SUBMITTED = "contribution.submitted", "Contribution submitted"
         CONTRIBUTION_ATTESTED = "contribution.attested", "Contribution attested"
         CONTRIBUTION_DISPUTED = "contribution.disputed", "Contribution disputed"
+        EVIDENCE_ADDED = "evidence.added", "Evidence attached"
+        EVIDENCE_REMOVED = "evidence.removed", "Evidence removed"
         LEDGER_APPENDED = "ledger.appended", "Ledger entry appended"
         CERTIFICATE_ISSUED = "certificate.issued", "Certificate issued"
         CERTIFICATE_REVOKED = "certificate.revoked", "Certificate revoked"

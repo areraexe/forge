@@ -18,6 +18,7 @@ from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from .models import (
     DisciplineArea,
     EmailVerification,
+    PasswordSetup,
     Programme,
     RoleGrant,
     School,
@@ -156,6 +157,22 @@ class EmailVerificationAdmin(admin.ModelAdmin):
     exclude = ("token_hash",)
     readonly_fields = ("user", "purpose", "email", "expires_at", "consumed_at",
                        "attempts")
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(PasswordSetup)
+class PasswordSetupAdmin(admin.ModelAdmin):
+    list_display = ("user", "reason", "expires_at", "consumed_at")
+    list_filter = ("reason",)
+    search_fields = ("user__full_name", "user__email")
+    # The token digest is never displayed. Showing it would let an
+    # administrator set somebody else's password, which is the one thing a
+    # steward is deliberately unable to do -- resetting issues a fresh link to
+    # the member's own mailbox instead.
+    exclude = ("token_hash",)
+    readonly_fields = ("user", "reason", "expires_at", "consumed_at", "attempts")
 
     def has_add_permission(self, request):
         return False

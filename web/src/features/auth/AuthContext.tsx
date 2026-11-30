@@ -3,10 +3,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, tokens } from "@/api/client";
 import type { Me } from "@/api/types";
 
+/** What the endpoints that sign somebody in all return. */
+export type Session = { access: string; refresh: string; member: Me };
+
 type AuthState = {
   member: Me | null;
   status: "loading" | "authenticated" | "anonymous";
   signIn: (email: string, password: string) => Promise<Me>;
+  /**
+   * Adopt a session handed back by something other than the sign-in form.
+   *
+   * Setting a password and accepting an invitation both end with the server
+   * returning tokens, because somebody who just chose a password has no
+   * business being sent to a form to type it again.
+   */
+  adoptSession: (session: Session) => Me;
   signOut: () => void;
   refreshMember: () => Promise<void>;
   /** Standing roles the member holds, e.g. "mentor", "faculty_advisor". */
@@ -74,16 +85,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("forge:signed-out", handler);
   }, [signOut]);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    const { data } = await api.post<{ access: string; refresh: string; member: Me }>(
-      "/accounts/token/",
-      { email, password },
-    );
-    tokens.set(data.access, data.refresh);
-    setMember(data.member);
+  const adoptSession = useCallback((session: Session) => {
+    tokens.set(session.access, session.refresh);
+    setMember(session.member);
     setStatus("authenticated");
-    return data.member;
+    return session.member;
   }, []);
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const { data } = await api.post<Session>("/accounts/token/", { email, password });
+      return adoptSession(data);
+    },
+    [adoptSession],
+  );
 
   const roles = useMemo(() => member?.roles ?? [], [member]);
 
@@ -94,8 +109,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ member, status, signIn, signOut, refreshMember: loadMember, roles, can }),
-    [member, status, signIn, signOut, loadMember, roles, can],
+    () => ({ member, status, signIn, adoptSession, signOut,
+             refreshMember: loadMember, roles, can }),
+    [member, status, signIn, adoptSession, signOut, loadMember, roles, can],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

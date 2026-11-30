@@ -33,6 +33,7 @@ export function NewProject() {
     licence: "",
   });
   const [areas, setAreas] = useState<string[]>([]);
+  const [skills, setSkills] = useState<string[]>([]);
   const [roles, setRoles] = useState<DraftRole[]>([
     { title: "", description: "", slots: 1, open_to_beginners: false, required_skill_ids: [] },
   ]);
@@ -55,11 +56,12 @@ export function NewProject() {
         target_completion_on: form.target_completion_on || undefined,
         licence: form.is_open_source ? form.licence : "",
         discipline_area_ids: areas,
+        skill_ids: skills,
       });
 
-      // Roles are created against the project once it exists. A proposal with
-      // no roles cannot be submitted, so we create them here rather than
-      // leaving the member to discover that on the next screen.
+      // Roles are created against the project once it exists, if any were
+      // filled in. They are no longer needed to submit — only to recruit —
+      // so an empty roles section is an ordinary outcome here, not an error.
       const slug = (project as { slug?: string }).slug;
       for (const role of roles.filter((item) => item.title.trim())) {
         await addRole.mutateAsync({ ...role, slug });
@@ -76,7 +78,7 @@ export function NewProject() {
     <form onSubmit={onSubmit} className="max-w-3xl">
       <PageHeader
         title="Propose a project"
-        description="A mentor reviews this before anyone can join. Be specific — a vague proposal gets returned, which costs you a week."
+        description="You do not need this all worked out. A mentor needs to see what it is, what it solves and what skills it will take — the rest can follow."
       />
 
       <div className="space-y-6">
@@ -126,17 +128,51 @@ export function NewProject() {
 
             <Field
               label="Objectives"
-              required
               error={fieldErrors.objectives}
-              hint="What will exist at the end that does not exist now? Your delivery gets reviewed against exactly this."
+              hint="What will exist at the end that does not exist now? Leave it for now if you are not sure — you need this before the project can be called finished, not before it can be reviewed."
             >
               <Textarea
                 value={form.objectives}
                 onChange={set("objectives")}
                 rows={4}
                 maxLength={4000}
-                required
+                placeholder="Optional for now."
               />
+            </Field>
+
+            <Field
+              label="Skills this will need"
+              required
+              error={fieldErrors.skill_ids}
+              hint="Before you have worked out who does what. This is how the right people find the project in the meantime."
+            >
+              <div className="flex flex-wrap gap-2">
+                {(reference?.skills ?? []).slice(0, 40).map((skill) => {
+                  const active = skills.includes(skill.id);
+                  return (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setSkills((current) =>
+                          active
+                            ? current.filter((item) => item !== skill.id)
+                            : [...current, skill.id],
+                        )
+                      }
+                      className={cn(
+                        "rounded-full border px-3 py-1.5 text-sm transition-colors",
+                        active
+                          ? "border-brand-500 bg-brand-50 text-brand-700 font-medium dark:bg-brand-500/15 dark:text-brand-300"
+                          : "border-line text-body hover:border-brand-300",
+                      )}
+                    >
+                      {skill.name}
+                    </button>
+                  );
+                })}
+              </div>
             </Field>
 
             <Field
@@ -239,9 +275,10 @@ export function NewProject() {
           <div className="p-5 pt-3 space-y-4">
             <p className="flex items-start gap-2 text-sm text-muted">
               <Info className="size-4 shrink-0 mt-0.5" aria-hidden />
-              Carry at least one role open to beginners if you can. A first-year with
-              no track record who cannot find a way in is the person most likely to
-              give up on FORGE.
+              Optional at this stage — you can work out the team after a mentor has
+              looked at the idea. When you do add roles, carry at least one open to
+              beginners if you can: a first-year with no track record who cannot find
+              a way in is the person most likely to give up on FORGE.
             </p>
 
             {roles.map((role, index) => (
@@ -420,8 +457,9 @@ export function NewProject() {
           </Button>
         </div>
         <p className="text-sm text-muted">
-          Saving creates a draft. You submit it for review from the project page, once
-          you are happy with it.
+          Saving creates a draft that only you can see. The project page shows what is
+          still outstanding, and you send it for review from there whenever you are
+          ready — today or next week.
         </p>
       </div>
     </form>

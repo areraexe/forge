@@ -19,6 +19,13 @@ from forge.common.exceptions import DomainRuleViolation, IllegalTransition, NotE
 from .models import Application, Membership, Project, ProjectReview, StageTransition
 
 
+def _and_list(items: list[str]) -> str:
+    """'a, b and c' -- an error that reads like a sentence gets acted on."""
+    if len(items) == 1:
+        return items[0]
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
 @transaction.atomic
 def transition(project: Project, to_status: str, *, actor=None, note: str = "") -> Project:
     """
@@ -36,6 +43,21 @@ def transition(project: Project, to_status: str, *, actor=None, note: str = "") 
             f"A project that is '{project.get_status_display()}' cannot become "
             f"'{to_status}'. Permitted next stages: {allowed}."
         )
+
+    # Checked here rather than in a view action, because completion is
+    # reachable through the generic transition endpoint and anything that
+    # gates it anywhere else can be walked around. The requirements that
+    # were relaxed at proposal time land here instead: a project asking to
+    # be called finished has to say what it set out to do and show something
+    # for it. See Project.missing_to_complete.
+    if to_status == Project.Status.COMPLETED:
+        missing = project.missing_to_complete()
+        if missing:
+            raise DomainRuleViolation(
+                "Before this can be marked complete it still needs "
+                + _and_list(missing) + ".",
+                code="incomplete_for_completion",
+            )
 
     previous = project.status
     project.status = to_status
@@ -67,20 +89,25 @@ def transition(project: Project, to_status: str, *, actor=None, note: str = "") 
 
 @transaction.atomic
 def submit_for_review(project: Project, *, actor) -> Project:
+    """
+    Stage one to two. Deliberately a low bar.
+
+    A proposal needs to say what it is, what it solves, and what it will
+    take. It does not need objectives, dates, an effort estimate or roles --
+    those are the output of thinking the reviewer is there to help with, and
+    demanding them up front is how a student with a real problem and no plan
+    yet ends up proposing nothing. See `Project.missing_to_submit`.
+    """
     check_may_act(actor)
     if not project.is_lead(actor) and not actor.is_superuser:
         raise NotEligible("Only the project lead may submit a proposal for review.")
-    if not project.roles.exists():
+
+    missing = project.missing_to_submit()
+    if missing:
         raise DomainRuleViolation(
-            "Advertise at least one role before submitting. A proposal with no "
-            "roles has nothing for anyone to join.",
-            code="no_roles",
-        )
-    if not project.discipline_areas.exists():
-        raise DomainRuleViolation(
-            "Tag at least one discipline area, so that the right students and "
-            "the right mentor can find this.",
-            code="no_discipline",
+            "Before a reviewer can look at this it still needs "
+            + _and_list(missing) + ".",
+            code="incomplete_proposal",
         )
 
     led = Project.objects.filter(

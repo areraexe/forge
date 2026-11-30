@@ -8,11 +8,12 @@
 projects, build them in teams across schools, and accumulate a verifiable
 record of what they have actually done.
 
-Accept the invitation:
+Accept the invitation and choose a password:
 
     {{ action_url }}
 
-This link works for {{ days }} days and can only be used once.
+This link works for {{ days }} days and can only be used once. You pick your
+own password on that page -- there is no temporary one to wait for.
 {% if invitation.role %}
 You are being invited as: {{ invitation.role_label }}.
 {% endif %}

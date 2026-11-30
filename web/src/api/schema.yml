@@ -15,8 +15,9 @@ paths:
 
         GET shows who invited you and in what capacity, without consuming the
         token — nobody should have to commit to an account before seeing what they
-        are being asked to join. POST creates the account and emails its
-        credentials, exactly as open registration does.
+        are being asked to join. POST creates the account with the password chosen
+        on that same screen and returns a session, so accepting an invitation is
+        one form and one click rather than a form, an email and a second link.
       tags:
       - accounts
       security:
@@ -37,8 +38,9 @@ paths:
 
         GET shows who invited you and in what capacity, without consuming the
         token — nobody should have to commit to an account before seeing what they
-        are being asked to join. POST creates the account and emails its
-        credentials, exactly as open registration does.
+        are being asked to join. POST creates the account with the password chosen
+        on that same screen and returns a session, so accepting an invitation is
+        one form and one click rather than a form, an email and a second link.
       tags:
       - accounts
       requestBody:
@@ -58,7 +60,7 @@ paths:
       - cookieAuth: []
       - {}
       responses:
-        '202':
+        '201':
           description: No response body
   /api/v1/accounts/admin/email-log/:
     get:
@@ -306,12 +308,14 @@ paths:
     post:
       operationId: accounts_admin_members_reset_password_create
       description: |-
-        Issue a fresh generated password and email it.
+        Retire the current password and email a link for choosing a new one.
 
-        The platform has no self-service password reset, on purpose: a reset
-        link is a second credential travelling by email, and the account can
-        already be recovered through the same mailbox. A steward doing it
-        leaves an audit row naming who asked and who acted.
+        There is no self-service reset, on purpose, so this is the only route
+        back in for somebody locked out — and a steward doing it leaves an
+        audit row naming who acted. The existing password stops working at
+        once rather than when the link is used: a reset is usually asked for
+        because the old one may be in the wrong hands, and leaving it live
+        until the member gets round to their email defeats the request.
       parameters:
       - in: path
         name: public_slug
@@ -409,7 +413,7 @@ paths:
           - staff
           - student
         description: |-
-          What sort of account this creates. Anything other than 'student' is exempt from the University domain check, which is the whole reason invitations exist.
+          What sort of account this creates. An invited account of any kind is exempt from the University domain check -- being vouched for by a steward is what invitations are for.
 
           * `student` - Student
           * `staff` - Academic or administrative staff
@@ -1065,6 +1069,73 @@ paths:
       - cookieAuth: []
       responses:
         '204':
+          description: No response body
+  /api/v1/accounts/password-setup/:
+    get:
+      operationId: accounts_password_setup_retrieve
+      description: |-
+        Choose a password from a link.
+
+        GET describes the link without spending it, so the screen can say whose
+        account this is before asking for anything. POST sets the password and
+        returns a session, because a member who has just proved their mailbox and
+        chosen a password has nothing left to prove at a sign-in form.
+
+        Throttled as a sign-in rather than as a registration: the token is a
+        credential, and an unthrottled endpoint that accepts one is somewhere to
+        guess at them.
+      parameters:
+      - in: query
+        name: token
+        schema:
+          type: string
+        required: true
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordSetupPreview'
+          description: ''
+    post:
+      operationId: accounts_password_setup_create
+      description: |-
+        Choose a password from a link.
+
+        GET describes the link without spending it, so the screen can say whose
+        account this is before asking for anything. POST sets the password and
+        returns a session, because a member who has just proved their mailbox and
+        chosen a password has nothing left to prove at a sign-in form.
+
+        Throttled as a sign-in rather than as a registration: the token is a
+        credential, and an unthrottled endpoint that accepts one is somewhere to
+        guess at them.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordSetupRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordSetupRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordSetupRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
           description: No response body
   /api/v1/accounts/reference/:
     get:
@@ -2437,6 +2508,194 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/evidence/artefacts/{id}/:
+    get:
+      operationId: evidence_artefacts_retrieve
+      description: 'One piece of evidence: look at it, re-check it, remove it.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this artefact.
+        required: true
+      tags:
+      - evidence
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Artefact'
+          description: ''
+    delete:
+      operationId: evidence_artefacts_destroy
+      description: 'One piece of evidence: look at it, re-check it, remove it.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this artefact.
+        required: true
+      tags:
+      - evidence
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/evidence/artefacts/{id}/check-link/:
+    post:
+      operationId: evidence_artefacts_check_link_create
+      description: |-
+        Open the link again and report what an outsider gets.
+
+        Throttled as expensive work: it makes FORGE issue an outbound request
+        on demand, and an unthrottled endpoint that does that is a way of
+        using the platform to hammer somebody else's server.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        description: A UUID string identifying this artefact.
+        required: true
+      tags:
+      - evidence
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Artefact'
+          description: ''
+  /api/v1/evidence/contributions/{id}/:
+    get:
+      operationId: evidence_contributions_list
+      description: 'Evidence attached to a contribution: `/evidence/contributions/<pk>/`.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - evidence
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Artefact'
+          description: ''
+    post:
+      operationId: evidence_contributions_create
+      description: 'Evidence attached to a contribution: `/evidence/contributions/<pk>/`.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - evidence
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Artefact'
+          description: ''
+  /api/v1/evidence/projects/{slug}/:
+    get:
+      operationId: evidence_projects_list
+      description: 'Evidence attached to a project: `/evidence/projects/<slug>/`.'
+      parameters:
+      - in: path
+        name: slug
+        schema:
+          type: string
+        required: true
+      tags:
+      - evidence
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Artefact'
+          description: ''
+    post:
+      operationId: evidence_projects_create
+      description: 'Evidence attached to a project: `/evidence/projects/<slug>/`.'
+      parameters:
+      - in: path
+        name: slug
+        schema:
+          type: string
+        required: true
+      tags:
+      - evidence
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ArtefactWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Artefact'
+          description: ''
   /api/v1/mentorship/mentors/:
     get:
       operationId: mentorship_mentors_list
@@ -3849,6 +4108,14 @@ paths:
           description: ''
     post:
       operationId: projects_create
+      description: |-
+        Create, then answer with the full project.
+
+        The write serializer carries only the fields that may be written, so
+        responding with it leaves the client without the slug it needs to
+        navigate to what it just made, or the readiness checklist it needs to
+        show what is still outstanding. Both matter more here than anywhere
+        else: a draft is saved early and filled in over days.
       tags:
       - projects
       requestBody:
@@ -6406,6 +6673,10 @@ components:
           type: string
           minLength: 1
           maxLength: 128
+        password:
+          type: string
+          writeOnly: true
+          minLength: 10
         full_name:
           type: string
           maxLength: 160
@@ -6423,6 +6694,7 @@ components:
           maxLength: 40
           pattern: ^[-a-zA-Z0-9_]+$
       required:
+      - password
       - token
     Acceptance:
       type: object
@@ -6621,6 +6893,142 @@ components:
         * `accepted` - Accepted
         * `declined` - Declined
         * `withdrawn` - Withdrawn
+    Artefact:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/ArtefactKindEnum'
+          readOnly: true
+        kind_display:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+          description: What this is, in a few words. 'Demo video' tells a reviewer
+            more than the file name ever will.
+        description:
+          type: string
+          readOnly: true
+          description: Optional. What to look at, or where to start.
+        url:
+          type: string
+          format: uri
+          readOnly: true
+          description: A link to the work. Make sure it is shared so that anyone with
+            the link can open it -- FORGE will check.
+        file_url:
+          type: string
+          nullable: true
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        file_size:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_link:
+          type: boolean
+          readOnly: true
+        link_status:
+          allOf:
+          - $ref: '#/components/schemas/LinkStatusEnum'
+          readOnly: true
+        link_status_display:
+          type: string
+          readOnly: true
+        link_status_detail:
+          type: string
+          readOnly: true
+        link_checked_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        needs_attention:
+          type: boolean
+          readOnly: true
+        added_by:
+          allOf:
+          - $ref: '#/components/schemas/PublicUser'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - added_by
+      - created_at
+      - description
+      - file_size
+      - file_url
+      - id
+      - is_link
+      - kind
+      - kind_display
+      - link_checked_at
+      - link_status
+      - link_status_detail
+      - link_status_display
+      - needs_attention
+      - original_filename
+      - title
+      - url
+    ArtefactKindEnum:
+      enum:
+      - repository
+      - video
+      - document
+      - design
+      - dataset
+      - deployment
+      - presentation
+      - image
+      - other
+      type: string
+      description: |-
+        * `repository` - Code repository
+        * `video` - Video or demonstration
+        * `document` - Document or report
+        * `design` - Design or prototype
+        * `dataset` - Data set
+        * `deployment` - Live deployment
+        * `presentation` - Slides or presentation
+        * `image` - Screenshot or image
+        * `other` - Something else
+    ArtefactWriteRequest:
+      type: object
+      description: |-
+        Creating one. Not a ModelSerializer: the owner is taken from the URL, and
+        the link-or-file rule is a model invariant rather than a field rule.
+      properties:
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/ArtefactKindEnum'
+          default: other
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 1000
+        url:
+          type: string
+          format: uri
+          maxLength: 500
+        file:
+          type: string
+          format: binary
+          nullable: true
+      required:
+      - title
     AttestRequestRequest:
       type: object
       properties:
@@ -7256,7 +7664,7 @@ components:
           allOf:
           - $ref: '#/components/schemas/UserKindEnum'
           description: |-
-            What sort of account this creates. Anything other than 'student' is exempt from the University domain check, which is the whole reason invitations exist.
+            What sort of account this creates. An invited account of any kind is exempt from the University domain check -- being vouched for by a steward is what invitations are for.
 
             * `student` - Student
             * `staff` - Academic or administrative staff
@@ -7514,6 +7922,24 @@ components:
         * `undergraduate` - Undergraduate
         * `postgraduate` - Postgraduate
         * `doctoral` - Doctoral
+    LinkStatusEnum:
+      enum:
+      - unchecked
+      - ok
+      - sign_in_required
+      - not_found
+      - unreachable
+      - blocked
+      - unknown
+      type: string
+      description: |-
+        * `unchecked` - Not checked yet
+        * `ok` - Anyone with the link can open it
+        * `sign_in_required` - Asks for a sign-in
+        * `not_found` - Nothing there
+        * `unreachable` - Could not be reached
+        * `blocked` - Not a public address
+        * `unknown` - Could not be determined
     Me:
       type: object
       description: The signed-in member's own record, including private fields.
@@ -7642,9 +8068,11 @@ components:
         must_change_password:
           type: boolean
           readOnly: true
-          description: Set when the platform generated the password. The member is
-            held at the change-password screen until they choose their own, so a credential
-            that has travelled through email does not stay valid.
+          description: Holds the member at the change-password screen until they choose
+            a new one. Nothing sets it during onboarding any more -- new accounts
+            choose their own password through a setup link and so never hold one they
+            did not pick. It remains for the case where a password has to be forced
+            out of use.
       required:
       - created_at
       - display_name
@@ -9121,6 +9549,43 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/UserSkill'
+    PasswordSetupPreview:
+      type: object
+      description: What the set-password screen shows before anybody types anything.
+      properties:
+        email:
+          type: string
+          format: email
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - email
+      - expires_at
+      - full_name
+      - reason
+    PasswordSetupRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+        password:
+          type: string
+          writeOnly: true
+          minLength: 10
+      required:
+      - password
+      - token
     PatchedContributionRequest:
       type: object
       properties:
@@ -9402,6 +9867,15 @@ components:
           nullable: true
     PatchedProjectWriteRequest:
       type: object
+      description: |-
+        Creating and editing a proposal.
+
+        Almost everything is optional, including on create. A proposal is a
+        working document that gets filled in over days, and a form that refuses
+        to save until it is complete forces students to hold the draft in a
+        notes app instead -- which is where half of them abandon it. What is
+        actually required is enforced at the point it matters, by
+        `submit_for_review`; see `Project.missing_to_submit`.
       properties:
         title:
           type: string
@@ -9409,21 +9883,27 @@ components:
           maxLength: 140
         summary:
           type: string
-          minLength: 1
           description: One or two sentences. This is what appears in listings.
           maxLength: 300
         problem_statement:
           type: string
-          minLength: 1
           description: What problem does this address, and for whom?
           maxLength: 4000
         objectives:
           type: string
-          minLength: 1
           description: 'What will exist at the end that does not exist now? Be concrete:
-            these are the objectives your delivery will be reviewed against.'
+            these are the objectives your delivery will be reviewed against. You can
+            leave this until later -- a proposal is allowed to be an idea before it
+            is a plan.'
           maxLength: 4000
         discipline_area_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            writeOnly: true
+          writeOnly: true
+        skill_ids:
           type: array
           items:
             type: string
@@ -9843,6 +10323,11 @@ components:
           items:
             $ref: '#/components/schemas/DisciplineArea'
           readOnly: true
+        skills_needed:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skill'
+          readOnly: true
         open_roles:
           type: integer
           readOnly: true
@@ -9884,7 +10369,9 @@ components:
         objectives:
           type: string
           description: 'What will exist at the end that does not exist now? Be concrete:
-            these are the objectives your delivery will be reviewed against.'
+            these are the objectives your delivery will be reviewed against. You can
+            leave this until later -- a proposal is allowed to be an idea before it
+            is a plan.'
           maxLength: 4000
         roles:
           type: array
@@ -9940,6 +10427,15 @@ components:
           type: string
           nullable: true
           readOnly: true
+        readiness:
+          allOf:
+          - $ref: '#/components/schemas/ProjectReadiness'
+          readOnly: true
+        artefacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Artefact'
+          readOnly: true
         submitted_at:
           type: string
           format: date-time
@@ -9953,6 +10449,7 @@ components:
           format: date-time
           nullable: true
       required:
+      - artefacts
       - created_at
       - discipline_areas
       - id
@@ -9962,12 +10459,13 @@ components:
       - memberships
       - mentor
       - my_role
-      - objectives
       - open_roles
       - permitted_transitions
       - problem_statement
+      - readiness
       - roles
       - school_spread
+      - skills_needed
       - slug
       - stage
       - status_display
@@ -10008,6 +10506,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DisciplineArea'
+          readOnly: true
+        skills_needed:
+          type: array
+          items:
+            $ref: '#/components/schemas/Skill'
           readOnly: true
         open_roles:
           type: integer
@@ -10050,12 +10553,42 @@ components:
       - is_cross_disciplinary
       - lead
       - open_roles
+      - skills_needed
       - slug
       - stage
       - status_display
       - summary
       - team_size
       - title
+    ProjectReadiness:
+      type: object
+      description: Documents the shape of `Project.readiness` for the schema.
+      properties:
+        missing_to_submit:
+          type: array
+          items:
+            type: string
+        missing_to_recruit:
+          type: array
+          items:
+            type: string
+        missing_to_complete:
+          type: array
+          items:
+            type: string
+        can_submit:
+          type: boolean
+        can_recruit:
+          type: boolean
+        can_complete:
+          type: boolean
+      required:
+      - can_complete
+      - can_recruit
+      - can_submit
+      - missing_to_complete
+      - missing_to_recruit
+      - missing_to_submit
     ProjectReview:
       type: object
       properties:
@@ -10242,6 +10775,15 @@ components:
         * `abandoned` - Abandoned
     ProjectWrite:
       type: object
+      description: |-
+        Creating and editing a proposal.
+
+        Almost everything is optional, including on create. A proposal is a
+        working document that gets filled in over days, and a form that refuses
+        to save until it is complete forces students to hold the draft in a
+        notes app instead -- which is where half of them abandon it. What is
+        actually required is enforced at the point it matters, by
+        `submit_for_review`; see `Project.missing_to_submit`.
       properties:
         title:
           type: string
@@ -10257,7 +10799,9 @@ components:
         objectives:
           type: string
           description: 'What will exist at the end that does not exist now? Be concrete:
-            these are the objectives your delivery will be reviewed against.'
+            these are the objectives your delivery will be reviewed against. You can
+            leave this until later -- a proposal is allowed to be an idea before it
+            is a plan.'
           maxLength: 4000
         starts_on:
           type: string
@@ -10297,12 +10841,18 @@ components:
           description: How the team has agreed to share ownership of what they create.
           maxLength: 2000
       required:
-      - objectives
-      - problem_statement
-      - summary
       - title
     ProjectWriteRequest:
       type: object
+      description: |-
+        Creating and editing a proposal.
+
+        Almost everything is optional, including on create. A proposal is a
+        working document that gets filled in over days, and a form that refuses
+        to save until it is complete forces students to hold the draft in a
+        notes app instead -- which is where half of them abandon it. What is
+        actually required is enforced at the point it matters, by
+        `submit_for_review`; see `Project.missing_to_submit`.
       properties:
         title:
           type: string
@@ -10310,21 +10860,27 @@ components:
           maxLength: 140
         summary:
           type: string
-          minLength: 1
           description: One or two sentences. This is what appears in listings.
           maxLength: 300
         problem_statement:
           type: string
-          minLength: 1
           description: What problem does this address, and for whom?
           maxLength: 4000
         objectives:
           type: string
-          minLength: 1
           description: 'What will exist at the end that does not exist now? Be concrete:
-            these are the objectives your delivery will be reviewed against.'
+            these are the objectives your delivery will be reviewed against. You can
+            leave this until later -- a proposal is allowed to be an idea before it
+            is a plan.'
           maxLength: 4000
         discipline_area_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+            writeOnly: true
+          writeOnly: true
+        skill_ids:
           type: array
           items:
             type: string
@@ -10369,10 +10925,6 @@ components:
           description: How the team has agreed to share ownership of what they create.
           maxLength: 2000
       required:
-      - discipline_area_ids
-      - objectives
-      - problem_statement
-      - summary
       - title
     PublicUser:
       type: object
@@ -10447,11 +10999,12 @@ components:
       description: |-
         Joining FORGE.
 
-        There is deliberately no password field. Credentials are generated and
-        emailed to the University address, so opening an account requires being
-        able to read that mailbox. Letting people choose their own password would
-        mean anyone who can guess the shape of a University address can create a
-        working account without ever proving they hold it.
+        There is deliberately no password field. Registering emails a single-use
+        link to the University address and the account has no usable password
+        until that link is opened, so opening an account requires being able to
+        read that mailbox. A password field here would mean anyone who can guess
+        the shape of a University address gets a working account without ever
+        proving they hold it.
       properties:
         email:
           type: string

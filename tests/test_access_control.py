@@ -375,35 +375,65 @@ class TestInvitations:
         assert mail.outbox[-1].to == ["partner@example.com"]
         assert "clinic project" in mail.outbox[-1].body
 
-    def test_accepting_creates_the_account_and_emails_credentials(self, advisor):
+    def test_accepting_creates_the_account_with_the_chosen_password(self, advisor):
+        """
+        The invitation link already proved the mailbox, so the invitee picks a
+        password there and then. No second email, no temporary credential.
+        """
         invite(email="partner@example.com", invited_by=advisor,
                kind=User.Kind.EXTERNAL, full_name="A Partner")
         token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+        before = len(mail.outbox)
 
-        user = accept_invitation(token=token, full_name="A Partner")
+        user = accept_invitation(token=token, full_name="A Partner",
+                                 password="chosen-by-me-2026")
 
         assert user.email == "partner@example.com"
         assert user.kind == User.Kind.EXTERNAL
-        assert user.must_change_password is True
-        assert mail.outbox[-1].to == ["partner@example.com"]
-        assert "password" in mail.outbox[-1].body.lower()
+        assert user.check_password("chosen-by-me-2026")
+        assert user.must_change_password is False
+        # Active and verified straight away: opening the invitation was the
+        # proof, and there is nothing further to establish.
+        assert user.status == User.Status.ACTIVE
+        assert user.is_verified_member is True
+        # And nothing else was sent. A credentials mail here would be a
+        # password in an inbox, which is the thing this replaced.
+        assert len(mail.outbox) == before
+
+    def test_an_invited_account_records_that_it_was_vouched_for(self, advisor):
+        """
+        The exemption from the domain rule rests on a steward's word, so the
+        account has to say so -- otherwise nothing distinguishes it later from
+        one that proved a University mailbox.
+        """
+        invite(email="partner@example.com", invited_by=advisor,
+               kind=User.Kind.EXTERNAL)
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+
+        user = accept_invitation(token=token, full_name="A Partner",
+                                 password="chosen-by-me-2026")
+        assert user.onboarding == User.Onboarding.INVITED
+        assert user.invited_by == advisor
 
     def test_a_role_on_the_invitation_is_granted_on_acceptance(self, advisor):
         invite(email="mentor@example.com", invited_by=advisor,
                kind=User.Kind.EXTERNAL, role=RoleGrant.Role.MENTOR)
         token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
 
-        user = accept_invitation(token=token, full_name="A Mentor")
+        user = accept_invitation(token=token, full_name="A Mentor",
+                                 password="chosen-by-me-2026")
         assert user.has_role(RoleGrant.Role.MENTOR)
 
     def test_a_token_works_once(self, advisor):
         invite(email="partner@example.com", invited_by=advisor,
                kind=User.Kind.EXTERNAL)
         token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
-        accept_invitation(token=token, full_name="A Partner")
+        accept_invitation(token=token, full_name="A Partner",
+                          password="chosen-by-me-2026")
 
         with pytest.raises(DomainRuleViolation):
-            accept_invitation(token=token, full_name="Somebody Else")
+            accept_invitation(token=token, full_name="Somebody Else",
+                              password="different-one-2026")
 
     def test_a_revoked_invitation_cannot_be_accepted(self, advisor):
         invitation = invite(email="partner@example.com", invited_by=advisor,
@@ -412,7 +442,8 @@ class TestInvitations:
         revoke_invitation(invitation, actor=advisor)
 
         with pytest.raises(DomainRuleViolation):
-            accept_invitation(token=token, full_name="A Partner")
+            accept_invitation(token=token, full_name="A Partner",
+                              password="chosen-by-me-2026")
 
     def test_an_expired_invitation_cannot_be_accepted(self, advisor):
         from datetime import timedelta
@@ -436,32 +467,100 @@ class TestInvitations:
         with pytest.raises(DomainRuleViolation):
             peek_invitation(first)
 
-    def test_a_student_invitation_needs_a_university_address(self, advisor):
+    def test_a_steward_may_invite_a_student_on_any_address(self, advisor):
         """
-        The bug this exists to prevent: a steward could issue a student
-        invitation to any address, and the invitee would hit a wall at
-        acceptance that they could neither understand nor fix. The service
-        exempted invitations from the domain rule; `User.clean` did not.
-        """
-        with pytest.raises(DomainRuleViolation) as exc:
-            invite(email="someone@gmail.com", invited_by=advisor,
-                   kind=User.Kind.STUDENT)
-        assert exc.value.code == "student_needs_university_email"
-        # It has to name the way out, or the steward just tries again.
-        assert "external partner" in str(exc.value.detail).lower()
+        The domain rule guards the open registration form, not the steward.
 
-    def test_a_student_invitation_to_a_university_address_is_fine(self, advisor):
-        invitation = invite(email="new.student@students.ouk.ac.ke",
-                            invited_by=advisor, kind=User.Kind.STUDENT)
+        An earlier version applied it to invitations too, on the reasoning
+        that studenthood should rest on a University mailbox rather than on
+        somebody's word. In practice that left stewards unable to enrol the
+        people they most needed to -- a student whose University mailbox had
+        not been issued yet, or had stopped working -- which is precisely what
+        invitations are for. A steward's name on the row is the control here.
+        """
+        invitation = invite(email="someone@gmail.com", invited_by=advisor,
+                            kind=User.Kind.STUDENT)
         assert invitation.kind == User.Kind.STUDENT
+        assert invitation.invited_by == advisor
 
-    def test_the_same_address_is_fine_as_an_external_partner(self, advisor):
-        """The remedy the error message points at has to actually work."""
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+        user = accept_invitation(token=token, full_name="A Student",
+                                 password="chosen-by-me-2026")
+        assert user.email == "someone@gmail.com"
+        assert user.kind == User.Kind.STUDENT
+        assert user.onboarding == User.Onboarding.INVITED
+
+    def test_the_open_route_still_demands_a_university_address(self, api):
+        """
+        Relaxing the rule for invitations must not relax it for the form
+        anybody on the internet can reach. That would make a fake account free
+        again, which is the one thing the whole design is arranged against.
+        """
+        from forge.accounts.services import register_student
+
+        with pytest.raises(DomainRuleViolation) as exc:
+            register_student(email="someone@gmail.com", full_name="Someone")
+        assert exc.value.code == "not_university_email"
+        # The message has to name the way out, or they simply try again.
+        assert "invite" in str(exc.value.detail).lower()
+
+    def test_an_invited_student_account_survives_revalidation(self, advisor):
+        """
+        The exemption lives in `User.clean`, so it has to hold on every later
+        save too. If it did not, the next edit to the profile would raise --
+        which is the dead end the whole change removes.
+        """
+        invite(email="someone@gmail.com", invited_by=advisor,
+               kind=User.Kind.STUDENT)
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+        user = accept_invitation(token=token, full_name="A Student",
+                                 password="chosen-by-me-2026")
+
+        user.full_name = "A Renamed Student"
+        user.full_clean(exclude=["password"])
+        user.save()
+        assert user.full_name == "A Renamed Student"
+
+    def test_accepting_through_the_api_signs_them_in(self, api, advisor):
+        """
+        The end of the invitation flow as the invitee actually meets it: one
+        form, and they are inside. Anything that sends them back to a sign-in
+        screen has reintroduced the step this replaced.
+        """
+        invite(email="partner@example.com", invited_by=advisor,
+               kind=User.Kind.EXTERNAL, full_name="A Partner")
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+
+        response = api.post("/api/v1/accounts/accept-invitation/", {
+            "token": token, "password": "chosen-by-me-2026", "full_name": "A Partner",
+        }, format="json")
+
+        assert response.status_code == 201
+        assert response.data["access"]
+        assert response.data["member"]["email"] == "partner@example.com"
+        # And the password works, rather than merely being reported as set.
+        assert api.post("/api/v1/accounts/token/", {
+            "email": "partner@example.com", "password": "chosen-by-me-2026",
+        }, format="json").status_code == 200
+
+    def test_accepting_without_a_password_is_refused(self, api, advisor):
+        invite(email="partner@example.com", invited_by=advisor,
+               kind=User.Kind.EXTERNAL)
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+
+        response = api.post("/api/v1/accounts/accept-invitation/", {
+            "token": token, "full_name": "A Partner",
+        }, format="json")
+        assert response.status_code == 400
+        assert not User.objects.filter(email="partner@example.com").exists()
+
+    def test_an_invited_partner_keeps_working(self, advisor):
         invite(email="someone@gmail.com", invited_by=advisor,
                kind=User.Kind.EXTERNAL, role=RoleGrant.Role.PLATFORM_MAINTAINER)
         token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
 
-        user = accept_invitation(token=token, full_name="Somebody External")
+        user = accept_invitation(token=token, full_name="Somebody External",
+                                 password="chosen-by-me-2026")
         assert user.email == "someone@gmail.com"
         assert user.kind == User.Kind.EXTERNAL
         assert user.has_role(RoleGrant.Role.PLATFORM_MAINTAINER)
@@ -554,7 +653,16 @@ class TestAdministration:
         assert response.status_code == 400
         assert "suspended" in str(response.data).lower()
 
-    def test_a_steward_can_reissue_credentials(self, api, advisor, student):
+    def test_a_steward_reset_retires_the_password_and_sends_a_link(
+        self, api, advisor, student
+    ):
+        """
+        A reset is usually asked for because the old password may be in the
+        wrong hands, so it stops working now rather than whenever the member
+        next reads their email.
+        """
+        from forge.accounts.models import PasswordSetup
+
         api.force_authenticate(user=advisor)
         response = api.post(
             f"/api/v1/accounts/admin/members/{student.public_slug}/reset-password/")
@@ -562,8 +670,24 @@ class TestAdministration:
         assert response.status_code == 200
         assert response.data["delivered"] is True
         student.refresh_from_db()
-        assert student.must_change_password is True
+        assert student.has_usable_password() is False
         assert not student.check_password("a-long-enough-password")
+
+        setup = PasswordSetup.objects.get(user=student)
+        assert setup.reason == PasswordSetup.Reason.RESET
+        assert setup.is_usable
+
+    def test_the_reset_link_lets_them_back_in(self, api, advisor, student):
+        """The only route back for somebody locked out, so it has to work."""
+        from forge.accounts.services import complete_password_setup
+
+        api.force_authenticate(user=advisor)
+        api.post(f"/api/v1/accounts/admin/members/{student.public_slug}/reset-password/")
+        token = mail.outbox[-1].body.split("token=")[1].split()[0].strip()
+
+        user = complete_password_setup(token=token, password="back-in-again-2026")
+        assert user.check_password("back-in-again-2026")
+        assert user.status == User.Status.ACTIVE
 
     def test_role_grants_are_restricted_to_stewards(self, api, student, peer):
         api.force_authenticate(user=student)

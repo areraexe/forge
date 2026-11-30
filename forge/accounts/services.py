@@ -23,7 +23,7 @@ from forge.audit.models import AuditEvent
 from forge.audit.services import record as audit
 from forge.common.exceptions import DomainRuleViolation, NotEligible
 
-from .models import RESERVED_SLUGS, EmailVerification, User
+from .models import RESERVED_SLUGS, EmailVerification, PasswordSetup, User
 
 logger = logging.getLogger("forge.accounts")
 
@@ -55,41 +55,6 @@ def suggest_public_slug(full_name: str) -> str:
     return candidate
 
 
-#: The alphabet a generated password is drawn from.
-#:
-#: Lowercase only, and without the characters people confuse: no i, l or o,
-#: no 0 or 1. An earlier version mixed case and produced strings like
-#: "eN4eEEJLks4W8Q", which reads fine on a screen and is miserable to retype
-#: — the first person to try it dropped a character and shifted another.
-#: That matters more here than it would elsewhere, because the whole design
-#: assumes the password is read off a phone and typed into a laptop.
-PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
-
-PASSWORD_GROUPS = 3
-PASSWORD_GROUP_SIZE = 4
-
-
-def generated_password() -> str:
-    """
-    A password the platform picks, to be emailed once and then replaced.
-
-    Grouped like a product key -- `mkaa-7fud-3rop` -- because the groups give
-    the eye somewhere to rest and make it obvious when a character has been
-    dropped. The hyphens are part of the password; they are typed.
-
-    Twelve characters from a 31-character alphabet is about 59 bits, which is
-    far beyond reach through a login that allows five attempts before locking
-    with an escalating backoff. Guessing is not the threat this defends
-    against -- a leaked mailbox is -- and a password nobody can type correctly
-    defends against nothing at all.
-    """
-    groups = [
-        "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(PASSWORD_GROUP_SIZE))
-        for _ in range(PASSWORD_GROUPS)
-    ]
-    return "-".join(groups)
-
-
 @transaction.atomic
 def register_student(
     *,
@@ -105,41 +70,55 @@ def register_student(
     invitation=None,
 ) -> tuple[User, str]:
     """
-    Create an account and send its credentials to the University address.
+    Create an account and email it a link for choosing a password.
 
-    The member does not choose a password here, and there is no field for one
-    in the API. That single decision is what makes a fake account expensive:
-    with a self-chosen password, anyone who can guess the *shape* of a
-    University address can open an account and use the platform without ever
-    proving they can read that mailbox. Mailing the credentials means the
-    mailbox is the credential.
+    Nobody types a password into the registration form, and there is no field
+    for one. That single decision is what makes a fake account expensive: with
+    a self-chosen password, anyone who can guess the *shape* of a University
+    address could open an account and use the platform without ever proving
+    they can read that mailbox. Sending a link means the mailbox is the
+    credential.
+
+    Until that link is used the account has no usable password at all, so
+    nobody can sign into it, including whoever created it. An earlier version
+    mailed a generated password instead. The difference is what is left behind
+    in the mailbox: a password stays valid there until somebody gets round to
+    replacing it, whereas a link works once and then does not.
 
     `password` is accepted only so that management commands and tests can pin
-    one. The registration endpoint never passes it.
+    one. Passing it skips the email and makes the account immediately usable.
+    The registration endpoint never passes it. The accept-invitation endpoint
+    does, because an invited member chooses their password on the accept
+    screen itself -- the invitation link already proved the mailbox, so asking
+    them to open a second link would prove nothing further.
 
-    Returns (user, password). The caller must not log or return the password.
+    Returns (user, setup_token). The token is empty when `password` was given.
+    The caller must not log or return the token.
     """
     email = email.lower().strip()
-    # An invitation exempts staff, alumni and partners from the domain rule --
-    # that is what invitations are for. It does NOT exempt a student account:
-    # "this person is a student here" is the one claim the platform makes about
-    # its members, and a steward vouching cannot substitute for the mailbox.
-    # `User.clean` enforces the same rule, and an earlier version of this line
-    # disagreed with it, so a student invitation could be issued and then never
-    # accepted.
-    domain_exempt = kind != User.Kind.STUDENT
-    if not domain_exempt and not User.is_university_email(email):
+    invited = invitation is not None
+    onboarding = (User.Onboarding.INVITED if invited
+                  else User.Onboarding.SELF_REGISTERED)
+    # Only the open door is guarded. Anyone at all can reach the registration
+    # form, so there the mailbox is the only evidence going and it has to be a
+    # University one. An invitation is a named steward putting their name to
+    # this person, recorded in the Invitation row, so an invited account may
+    # use any address whatever its kind -- a staff member with no
+    # students.ouk.ac.ke mailbox, an alumnus on a personal address, an
+    # external partner on their employer's domain, or a student the registry
+    # knows perfectly well whose University mailbox is not working.
+    # `User.clean` draws the line in the same place; see its Onboarding docs.
+    if not invited and kind == User.Kind.STUDENT and not User.is_university_email(email):
         raise DomainRuleViolation(
             "FORGE is open to members of the Open University of Kenya. Register "
-            "with your University email address.",
+            "with your University email address, or ask a steward to invite you.",
             code="not_university_email",
         )
     if User.objects.filter(email=email).exists():
         raise DomainRuleViolation("An account already exists for that address.",
                                   code="email_taken")
 
-    issued = password or generated_password()
-    generated = password is None
+    chosen = password is not None
 
     user = User(
         email=email,
@@ -150,43 +129,126 @@ def register_student(
         programme=programme,
         year_of_study=year_of_study,
         kind=kind,
-        # The address is proved by the fact that the credentials arrived at it,
-        # so there is no separate verification step to sit through.
-        status=User.Status.ACTIVE,
-        email_verified_at=timezone.now(),
-        must_change_password=generated,
+        onboarding=onboarding,
+        # A password arriving here already chosen means somebody opened a
+        # message sent to this address to choose it, so the address is proved
+        # and there is no verification step left to sit through. An account
+        # still waiting for its setup link has proved nothing yet: it stays
+        # pending until the link is used.
+        status=User.Status.ACTIVE if chosen else User.Status.PENDING,
+        email_verified_at=timezone.now() if chosen else None,
+        must_change_password=False,
     )
-    user.set_password(issued)
+    if chosen:
+        user.set_password(password)
+    else:
+        # Not merely unknown -- unusable. Django stores a marker that no hash
+        # can ever match, so there is no window during which this account has
+        # a password anybody could arrive at, guess or reuse.
+        user.set_unusable_password()
     user.full_clean(exclude=["password"])
     user.save()
 
-    if invitation is not None and invitation.invited_by_id:
+    if invited and invitation.invited_by_id:
         user.invited_by_id = invitation.invited_by_id
         user.save(update_fields=["invited_by", "updated_at"])
 
-    send_credentials(user, issued)
+    token = ""
+    if not chosen:
+        _, token = PasswordSetup.issue(user)
+        send_password_setup(user, token)
+
     audit(AuditEvent.Action.REGISTERED, actor=user, target=user,
           metadata={"programme": str(programme) if programme else None,
-                    "kind": kind, "by_invitation": invitation is not None})
-    return user, issued
+                    "kind": kind, "onboarding": onboarding,
+                    "by_invitation": invited})
+    return user, token
 
 
-def send_credentials(user: User, password: str) -> bool:
-    """Email a new account its sign-in details."""
+def send_password_setup(user: User, token: str,
+                        reason: str = PasswordSetup.Reason.NEW_ACCOUNT) -> bool:
+    """Email the link that lets somebody choose their password."""
     from forge.common.mail import send
 
+    is_reset = reason == PasswordSetup.Reason.RESET
     return send(
         to=user.email,
-        subject="Your FORGE account is ready",
-        template="credentials",
-        category="credentials",
+        subject=("Reset your FORGE password" if is_reset
+                 else "Choose your FORGE password"),
+        template="password_setup",
+        category="password_setup",
         user=user,
         context={
             "user": user,
-            "password": password,
-            "sign_in_url": f"{settings.FRONTEND_BASE_URL}/sign-in",
+            "is_reset": is_reset,
+            "action_url": f"{settings.FRONTEND_BASE_URL}/set-password?token={token}",
+            "hours": settings.PASSWORD_SETUP_TTL_HOURS,
         },
     )
+
+
+def peek_password_setup(token: str) -> PasswordSetup:
+    """
+    Look up a setup link without consuming it.
+
+    The screen greets somebody by name and shows which address it is setting a
+    password for, before they type anything. Getting that order wrong -- a
+    form first, and only on submitting it the news that the link is dead --
+    spends the one thing a new member has not yet invested, which is patience.
+    """
+    setup = PasswordSetup.objects.select_related("user").filter(
+        token_hash=hash_token(token)
+    ).first()
+    if setup is None or not setup.is_usable:
+        raise DomainRuleViolation(
+            "That link is not valid. It may have expired, been used already, or "
+            "been replaced by a newer one.",
+            code="invalid_setup_link",
+        )
+    return setup
+
+
+@transaction.atomic
+def complete_password_setup(*, token: str, password: str) -> User:
+    """
+    Consume a setup link and set the password it was issued for.
+
+    Holding the link is itself proof of the mailbox, so this is also where the
+    address becomes verified and a pending account becomes active. Doing all
+    three here rather than across separate screens is the point of the rework:
+    one click, one form, and the member is in.
+    """
+    setup = PasswordSetup.objects.select_for_update().select_related("user").filter(
+        token_hash=hash_token(token)
+    ).first()
+    if setup is None or not setup.is_usable:
+        raise DomainRuleViolation(
+            "That link is not valid. It may have expired, been used already, or "
+            "been replaced by a newer one.",
+            code="invalid_setup_link",
+        )
+
+    user = setup.user
+    user.set_password(password)
+    user.must_change_password = False
+    if user.email_verified_at is None:
+        user.email_verified_at = timezone.now()
+    if user.status == User.Status.PENDING:
+        user.status = User.Status.ACTIVE
+    user.save(update_fields=["password", "must_change_password", "email_verified_at",
+                             "status", "updated_at"])
+
+    setup.consumed_at = timezone.now()
+    setup.save(update_fields=["consumed_at", "updated_at"])
+
+    # Somebody who has just proved the mailbox should not then be held out by
+    # failed attempts made against the password they were trying to replace.
+    from forge.accounts.lockout import clear
+
+    clear(user.email)
+    audit(AuditEvent.Action.PASSWORD_CHANGED, actor=user, target=user,
+          metadata={"by": "setup link", "reason": setup.reason})
+    return user
 
 
 def send_verification_email(user: User, token: str, purpose: str) -> bool:
@@ -588,10 +650,18 @@ def invite(
     """
     Invite somebody who cannot use the open route.
 
-    Students with a University address do not need this; they register
-    directly. Invitations are for staff, alumni returning to mentor, and
-    external partners, whose accounts are exempt from the domain check. Each
-    one therefore records who issued it.
+    Most students never see this: they have a University address and register
+    directly. An invitation covers everyone the open door does not, and it
+    deliberately imposes no restriction on the address. A member of staff
+    without a students.ouk.ac.ke mailbox, an alumna returning to mentor from a
+    personal address, an external partner on their employer's domain and a
+    student whose University mailbox is broken are all the same case from
+    here: somebody a steward is prepared to vouch for by name.
+
+    That vouching is the control, which is why the row records who did it and
+    why only stewards may reach this. No check on the domain is applied or
+    wanted -- applying one would leave the steward unable to do the very thing
+    invitations exist for.
     """
     from datetime import timedelta
 
@@ -601,18 +671,6 @@ def invite(
     if User.objects.filter(email=email).exists():
         raise DomainRuleViolation("That address already has a FORGE account.",
                                   code="already_member")
-
-    # Caught here rather than when the invitee clicks the link. The steward is
-    # the one who can fix it, and failing at acceptance blames somebody who did
-    # nothing wrong and cannot do anything about it.
-    if kind == User.Kind.STUDENT and not User.is_university_email(email):
-        raise DomainRuleViolation(
-            f"{email} is not a University address, so it cannot become a student "
-            f"account -- students register themselves with their University "
-            f"email. If this person is staff, an alumnus or an external partner, "
-            f"invite them as one of those instead.",
-            code="student_needs_university_email",
-        )
 
     existing = Invitation.objects.filter(email=email,
                                          status=Invitation.Status.PENDING).first()
@@ -714,9 +772,18 @@ def peek_invitation(token: str):
 
 
 @transaction.atomic
-def accept_invitation(*, token: str, full_name: str = "", programme=None,
-                      year_of_study: int | None = None, public_slug: str = ""):
-    """Create the invited account and email it credentials."""
+def accept_invitation(*, token: str, password: str, full_name: str = "",
+                      programme=None, year_of_study: int | None = None,
+                      public_slug: str = ""):
+    """
+    Create the invited account with the password the invitee just chose.
+
+    The password is set here rather than mailed, and no second link follows.
+    Opening the invitation is already proof of the mailbox -- that is the
+    whole content of the proof a setup link would repeat -- so sending one
+    would add a step and establish nothing. The account comes out active and
+    verified, and the caller signs them straight in.
+    """
     from .models import Invitation
 
     invitation = Invitation.objects.select_for_update().filter(
@@ -727,9 +794,10 @@ def accept_invitation(*, token: str, full_name: str = "", programme=None,
             "That invitation link is not valid.", code="invalid_invitation"
         )
 
-    user, _password = register_student(
+    user, _ = register_student(
         email=invitation.email,
         full_name=full_name or invitation.full_name or invitation.email.split("@")[0],
+        password=password,
         programme=programme,
         year_of_study=year_of_study,
         public_slug=public_slug,

@@ -14,14 +14,15 @@ import { AuthFooter, AuthHeading, AuthLayout } from "@/components/layout/AuthLay
 const CASES = [
   {
     icon: Mail,
-    title: "Your sign-in details never arrived",
+    title: "Your sign-up link never arrived",
     body: (
       <>
-        We email them to your University address when you register. Check the spam
-        folder first — a new sender almost always lands there once. If it is
-        genuinely missing,{" "}
+        Registering sends a link to your University address, and you choose your
+        password on the page it opens. Check the spam folder first — a new sender
+        almost always lands there once. If it is genuinely missing, or it has
+        expired,{" "}
         <Link to="/resend-verification" className="text-brand-600 hover:underline">
-          ask us to send them again
+          ask us to send a new one
         </Link>
         .
       </>
@@ -43,10 +44,11 @@ const CASES = [
     title: "You have forgotten your password",
     body: (
       <>
-        There is no self-service reset, on purpose: a reset link is a second
-        credential travelling by email, and your account can already be recovered
-        through that same mailbox. Ask the faculty advisor to reissue your
-        credentials and a fresh password is emailed to you.
+        There is no self-service reset, on purpose: anybody who can ask for one can
+        ask for yours. Ask the faculty advisor to reset it. Your old password stops
+        working immediately and a link for choosing a new one is emailed to you —
+        so a reset is safe to request even if you suspect somebody else has your
+        password.
       </>
     ),
   },

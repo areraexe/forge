@@ -58,6 +58,7 @@ LOCAL_APPS = [
     "forge.projects",
     "forge.workspace",
     "forge.contributions",
+    "forge.evidence",
     "forge.recognition",
     "forge.community",
     "forge.showcase",
@@ -251,6 +252,7 @@ SPECTACULAR_SETTINGS = {
         "BadgeKindEnum": "forge.recognition.models.Badge.Kind",
         "CertificateKindEnum": "forge.recognition.models.Certificate.Kind",
         "UserKindEnum": "forge.accounts.models.User.Kind",
+        "ArtefactKindEnum": "forge.evidence.models.Artefact.Kind",
         "MemberStatusEnum": "forge.accounts.models.User.Status",
         "NotificationCategoryEnum": "forge.notifications.models.Category",
     },
@@ -273,6 +275,14 @@ OIDC_CLIENT_ID = env("OIDC_CLIENT_ID", default="")
 OIDC_CLIENT_SECRET = env("OIDC_CLIENT_SECRET", default="")
 
 EMAIL_VERIFICATION_TTL_HOURS = env.int("EMAIL_VERIFICATION_TTL_HOURS", default=24)
+
+# A setup link is the only thing standing between a new account and its first
+# password, so it should not sit in a mailbox for long. Three days is enough
+# for somebody who registers on Friday evening and reads their mail on Monday,
+# and short enough that a forgotten message stops being useful to anyone who
+# later gets into that mailbox. Expiry is not a dead end: the link can be
+# reissued from the sign-in help page.
+PASSWORD_SETUP_TTL_HOURS = env.int("PASSWORD_SETUP_TTL_HOURS", default=72)
 
 # ---------------------------------------------------------------------------
 # Portfolio export signing
@@ -446,10 +456,11 @@ FORGE_POLICY = {
     # How many concurrent active projects one student may lead. Prevents the
     # enthusiastic-founder failure mode where one person opens nine projects.
     "MAX_LED_PROJECTS": env.int("MAX_LED_PROJECTS", default=2),
-    # Students do not choose their own password at sign-up. They give a
-    # University address and the credentials are emailed to it, so an account
-    # can only be opened by somebody who can read that mailbox.
-    "CREDENTIALS_BY_EMAIL": env.bool("CREDENTIALS_BY_EMAIL", default=True),
+    # Nobody types a password into the registration form. Registering sends a
+    # setup link to the address given, and only somebody who can read that
+    # mailbox can turn it into an account -- which is what makes a fake
+    # account expensive. The same link is what an invited member receives.
+    "PASSWORD_BY_SETUP_LINK": True,
     # How long an invitation stays usable.
     "INVITATION_TTL_DAYS": env.int("INVITATION_TTL_DAYS", default=14),
 }

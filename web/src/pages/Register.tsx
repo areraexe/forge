@@ -6,6 +6,7 @@ import { useReference } from "@/api/queries";
 import { useAuth } from "@/features/auth/useAuth";
 import { Button, Field, FormError, Input, Select } from "@/components/ui";
 import { AuthFooter, AuthHeading, AuthLayout } from "@/components/layout/AuthLayout";
+import { AFTER_SIGN_IN } from "@/features/auth/afterSignIn";
 
 export function Register() {
   const { status } = useAuth();
@@ -59,7 +60,7 @@ export function Register() {
     return () => clearTimeout(timer);
   }, [slug]);
 
-  if (status === "authenticated") return <Navigate to="/dashboard" replace />;
+  if (status === "authenticated") return <Navigate to={AFTER_SIGN_IN} replace />;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -93,13 +94,13 @@ export function Register() {
             <h1 className="text-2xl font-bold text-strong mt-5">Check your inbox</h1>
             <p className="text-sm text-body mt-3 leading-relaxed">
               If <strong className="text-strong">{form.email}</strong> is a valid
-              University address, your sign-in details are on their way to it. You
-              will choose your own password the first time you sign in.
+              University address, a link for choosing your password is on its way to
+              it. Open the link, pick a password, and you are in.
             </p>
             <p className="text-sm text-muted mt-4 leading-relaxed">
-              We email the credentials rather than letting you pick a password here,
-              so that only somebody who can actually read that mailbox can open the
-              account.
+              We send a link rather than letting you pick a password here, so that
+              only somebody who can actually read that mailbox can open the account.
+              Until you use it the account has no password at all.
             </p>
             <p className="text-sm text-muted mt-3">
               Nothing after a few minutes? Check your spam folder.
@@ -232,7 +233,7 @@ export function Register() {
               size="lg"
               disabled={slugState === "taken"}
             >
-              Email me my sign-in details
+              Send me my sign-up link
             </Button>
           </form>
 

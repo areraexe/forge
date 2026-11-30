@@ -20,6 +20,7 @@ from .models import (
     DisciplineArea,
     EmailVerification,
     Invitation,
+    PasswordSetup,
     Programme,
     RoleGrant,
     School,
@@ -39,6 +40,8 @@ from .serializers import (
     InvitationSerializer,
     MemberSerializer,
     MeSerializer,
+    PasswordSetupPreviewSerializer,
+    PasswordSetupSerializer,
     ProgrammeSerializer,
     PublicUserSerializer,
     RegistrationSerializer,
@@ -53,20 +56,41 @@ from .serializers import (
 from .services import (
     accept_invitation,
     cancel_recovery_email,
+    complete_password_setup,
     erase_user,
     export_personal_data,
     grant_role,
     invite,
     peek_invitation,
+    peek_password_setup,
     register_student,
     request_recovery_email,
     resend_invitation,
     revoke_invitation,
     revoke_role,
+    send_password_setup,
     send_verification_email,
     suggest_public_slug,
     verify_email,
 )
+
+
+def session_for(user) -> dict:
+    """
+    The payload that signs somebody in.
+
+    Setting a password and accepting an invitation both end with the member
+    holding a working account and no reason to be sent back to a sign-in form
+    to type the password they chose ten seconds ago. Both return this.
+    """
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    refresh = RefreshToken.for_user(user)
+    return {
+        "access": str(refresh.access_token),
+        "refresh": str(refresh),
+        "member": MeSerializer(user).data,
+    }
 
 
 class ForgeTokenObtainPairView(TokenObtainPairView):
@@ -98,8 +122,9 @@ class RegistrationView(APIView):
 
     SENT = {
         "detail": (
-            "If that is a valid University address, your sign-in details are on "
-            "their way to it. Check your inbox, and your spam folder."
+            "If that is a valid University address, a link for choosing your "
+            "password is on its way to it. Check your inbox, and your spam "
+            "folder."
         ),
     }
 
@@ -127,6 +152,47 @@ class RegistrationView(APIView):
                 raise
 
         return Response(self.SENT, status=status.HTTP_202_ACCEPTED)
+
+
+class PasswordSetupView(APIView):
+    """
+    Choose a password from a link.
+
+    GET describes the link without spending it, so the screen can say whose
+    account this is before asking for anything. POST sets the password and
+    returns a session, because a member who has just proved their mailbox and
+    chosen a password has nothing left to prove at a sign-in form.
+
+    Throttled as a sign-in rather than as a registration: the token is a
+    credential, and an unthrottled endpoint that accepts one is somewhere to
+    guess at them.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = [LoginRateThrottle]
+
+    @extend_schema(
+        parameters=[OpenApiParameter("token", str, required=True)],
+        responses={200: PasswordSetupPreviewSerializer},
+    )
+    def get(self, request):
+        setup = peek_password_setup(request.query_params.get("token", ""))
+        return Response(PasswordSetupPreviewSerializer({
+            "email": setup.user.email,
+            "full_name": setup.user.full_name,
+            "reason": setup.reason,
+            "expires_at": setup.expires_at,
+        }).data)
+
+    @extend_schema(request=PasswordSetupSerializer, responses={200: None})
+    def post(self, request):
+        serializer = PasswordSetupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = complete_password_setup(
+            token=serializer.validated_data["token"],
+            password=serializer.validated_data["password"],
+        )
+        return Response(session_for(user))
 
 
 class VerifyEmailView(APIView):
@@ -164,14 +230,21 @@ class ResendVerificationView(APIView):
         serializer = ResendVerificationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = User.objects.filter(email=serializer.validated_data["email"].lower()).first()
-        if user and user.email_verified_at is None:
+        if user and not user.has_usable_password():
+            # The account never got past its setup link — the first one has
+            # expired, or never arrived. Send another rather than a
+            # confirmation link, which would verify the address and still
+            # leave them with no way to sign in.
+            _, token = PasswordSetup.issue(user)
+            send_password_setup(user, token)
+        elif user and user.email_verified_at is None:
             verification, token = EmailVerification.issue(user, user.email)
             send_verification_email(user, token, verification.purpose)
         # The same response either way: whether an address is registered is not
         # something an unauthenticated caller gets to find out.
         return Response(
-            {"detail": "If that address has an unverified FORGE account, a new "
-                       "confirmation link is on its way."},
+            {"detail": "If that address has a FORGE account still waiting to be "
+                       "set up, a new link is on its way to it."},
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -432,7 +505,7 @@ class ReferenceDataView(APIView):
             "identity": {
                 "oidc_enabled": settings.OIDC_ENABLED,
                 "university_email_domains": settings.UNIVERSITY_EMAIL_DOMAINS,
-                "credentials_by_email": settings.FORGE_POLICY["CREDENTIALS_BY_EMAIL"],
+                "password_by_setup_link": settings.FORGE_POLICY["PASSWORD_BY_SETUP_LINK"],
             },
             "schools": SchoolSerializer(
                 School.objects.filter(is_active=True), many=True).data,
@@ -484,8 +557,9 @@ class AcceptInvitationView(APIView):
 
     GET shows who invited you and in what capacity, without consuming the
     token — nobody should have to commit to an account before seeing what they
-    are being asked to join. POST creates the account and emails its
-    credentials, exactly as open registration does.
+    are being asked to join. POST creates the account with the password chosen
+    on that same screen and returns a session, so accepting an invitation is
+    one form and one click rather than a form, an email and a second link.
     """
 
     permission_classes = [AllowAny]
@@ -497,23 +571,20 @@ class AcceptInvitationView(APIView):
         invitation = peek_invitation(token)
         return Response(InvitationPreviewSerializer(invitation).data)
 
-    @extend_schema(request=AcceptInvitationSerializer, responses={202: None})
+    @extend_schema(request=AcceptInvitationSerializer, responses={201: None})
     def post(self, request):
         serializer = AcceptInvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        accept_invitation(
+        user = accept_invitation(
             token=data["token"],
+            password=data["password"],
             full_name=data.get("full_name", ""),
             programme=data.get("programme"),
             year_of_study=data.get("year_of_study"),
             public_slug=data.get("public_slug", ""),
         )
-        return Response(
-            {"detail": "Your account is ready. Your sign-in details are on their "
-                       "way to your email address."},
-            status=status.HTTP_202_ACCEPTED,
-        )
+        return Response(session_for(user), status=status.HTTP_201_CREATED)
 
 
 class InvitationViewSet(viewsets.ModelViewSet):
@@ -637,19 +708,20 @@ class AdminMemberViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=["post"], url_path="reset-password")
     def reset_password(self, request, public_slug=None):
         """
-        Issue a fresh generated password and email it.
+        Retire the current password and email a link for choosing a new one.
 
-        The platform has no self-service password reset, on purpose: a reset
-        link is a second credential travelling by email, and the account can
-        already be recovered through the same mailbox. A steward doing it
-        leaves an audit row naming who asked and who acted.
+        There is no self-service reset, on purpose, so this is the only route
+        back in for somebody locked out — and a steward doing it leaves an
+        audit row naming who acted. The existing password stops working at
+        once rather than when the link is used: a reset is usually asked for
+        because the old one may be in the wrong hands, and leaving it live
+        until the member gets round to their email defeats the request.
         """
-        from .services import generated_password, send_credentials
-
         member = self.get_object()
-        password = generated_password()
-        member.set_password(password)
-        member.must_change_password = True
+        # Unusable, not merely replaced. Nothing can match it, so the account
+        # is reachable only through the link now on its way.
+        member.set_unusable_password()
+        member.must_change_password = False
         member.save(update_fields=["password", "must_change_password", "updated_at"])
 
         from forge.accounts.lockout import clear
@@ -657,13 +729,20 @@ class AdminMemberViewSet(viewsets.ReadOnlyModelViewSet):
         from forge.audit.services import record as audit
 
         clear(member.email)
-        delivered = send_credentials(member, password)
+        _, token = PasswordSetup.issue(member, reason=PasswordSetup.Reason.RESET)
+        delivered = send_password_setup(member, token,
+                                        reason=PasswordSetup.Reason.RESET)
         audit(AuditEvent.Action.PASSWORD_CHANGED, actor=request.user, target=member,
               metadata={"by": "steward reset", "delivered": delivered})
         return Response({
             "delivered": delivered,
-            "detail": (f"New credentials sent to {member.email}." if delivered
-                       else "Could not send the email — check the email log."),
+            "detail": (
+                f"Their password is now unusable and a link for choosing a new "
+                f"one has gone to {member.email}."
+                if delivered else
+                "Their password is now unusable, but the email did not send — "
+                "check the email log and send it again."
+            ),
         })
 
     @extend_schema(request=None, responses={200: None})

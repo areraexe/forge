@@ -20,6 +20,7 @@ social-auth-app-django==5.4.2
 PyJWT==2.9.0
 
 # Cross-cutting
+requests==2.34.2                 # outbound link checking; see forge/common/linkcheck.py
 django-cors-headers==4.4.0
 django-storages==1.14.4
 Pillow==10.4.0

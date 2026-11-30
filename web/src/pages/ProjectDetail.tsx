@@ -12,6 +12,8 @@ import {
   Avatar, Button, Card, CardHeader, ErrorState, Field, FormError, Loading, Pill,
   Textarea,
 } from "@/components/ui";
+import { EvidencePanel } from "@/features/projects/EvidencePanel";
+import { ReadinessChecklist } from "@/features/projects/ReadinessChecklist";
 import { Progress } from "@/components/ui/Progress";
 import { ProjectArt } from "@/features/projects/ProjectArt";
 import { StageTracker, StatusPill, projectProgress } from "@/features/projects/bits";
@@ -189,9 +191,51 @@ export function ProjectDetail() {
                 title="Objectives"
                 subtitle="What delivery will be reviewed against"
               />
-              <p className="p-5 pt-3 text-body whitespace-pre-line leading-relaxed">
-                {project.objectives}
-              </p>
+              {project.objectives ? (
+                <p className="p-5 pt-3 text-body whitespace-pre-line leading-relaxed">
+                  {project.objectives}
+                </p>
+              ) : (
+                <p className="p-5 pt-3 text-sm text-muted leading-relaxed">
+                  Not written yet. A proposal does not need objectives to be
+                  reviewed — they are needed before the project can be called
+                  finished, because that is what it gets judged against.
+                  {isLead ? " You can add them whenever the shape is clearer." : ""}
+                </p>
+              )}
+            </Card>
+
+            {(project.skills_needed ?? []).length > 0 ? (
+              <Card>
+                <CardHeader
+                  title="Skills this needs"
+                  subtitle="Stated at proposal, before roles were worked out"
+                />
+                <div className="p-5 pt-3 flex flex-wrap gap-2">
+                  {(project.skills_needed ?? []).map((skill) => (
+                    <Pill key={skill.id} tone="brand">{skill.name}</Pill>
+                  ))}
+                </div>
+              </Card>
+            ) : null}
+
+            <Card>
+              <CardHeader
+                title="Evidence"
+                subtitle="What backs this up — repositories, recordings, reports"
+              />
+              <div className="p-5 pt-3">
+                <EvidencePanel
+                  artefacts={project.artefacts ?? []}
+                  projectSlug={slug}
+                  canEdit={isTeam}
+                  emptyHint={
+                    isTeam
+                      ? "Nothing attached yet. A repository, a demonstration video or a report is what lets a mentor confirm the work — and it is required before this can be marked complete."
+                      : "Nothing attached yet."
+                  }
+                />
+              </div>
             </Card>
 
             {openRoles.length > 0 ? (
@@ -214,6 +258,21 @@ export function ProjectDetail() {
           </div>
 
           <aside className="space-y-4">
+            {project.readiness && !project.readiness.can_complete ? (
+              <Card>
+                <CardHeader
+                  title="Still to do"
+                  subtitle="A proposal may arrive unfinished; this is what is left"
+                />
+                <div className="p-5 pt-3">
+                  <ReadinessChecklist
+                    readiness={project.readiness}
+                    status={project.status ?? "draft"}
+                  />
+                </div>
+              </Card>
+            ) : null}
+
             <Card className="p-5 space-y-4">
               <Detail label="Project lead">
                 <Link

@@ -36,6 +36,7 @@ const Notifications = lazy(() => import("@/pages/Notifications").then(m => ({ de
 const Portfolio = lazy(() => import("@/pages/Portfolio").then(m => ({ default: m.Portfolio })));
 const ProjectDetail = lazy(() => import("@/pages/ProjectDetail").then(m => ({ default: m.ProjectDetail })));
 const Register = lazy(() => import("@/pages/Register").then(m => ({ default: m.Register })));
+const SetPassword = lazy(() => import("@/pages/SetPassword").then(m => ({ default: m.SetPassword })));
 const ResendVerification = lazy(() => import("@/pages/ResendVerification").then(m => ({ default: m.ResendVerification })));
 const ReviewQueue = lazy(() => import("@/pages/ReviewQueue").then(m => ({ default: m.ReviewQueue })));
 const SignInHelp = lazy(() => import("@/pages/SignInHelp").then(m => ({ default: m.SignInHelp })));
@@ -74,6 +75,7 @@ export function AppRoutes() {
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/help/signing-in" element={<SignInHelp />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/set-password" element={<SetPassword />} />
       <Route path="/verify" element={<VerifyEmail />} />
       <Route path="/resend-verification" element={<ResendVerification />} />
       <Route path="/accept-invitation" element={<AcceptInvitation />} />

@@ -27,12 +27,12 @@ export function ResendVerification() {
     <AuthLayout>
       <AuthHeading
         title="Send it again"
-        subtitle="We will re-send your sign-in details to your University address."
+        subtitle="We will send a new link for choosing your password to your University address."
       />
           {sent ? (
             <p className="text-sm text-body mt-4 leading-relaxed">
-              If that address has an unconfirmed FORGE account, a new link is on its
-              way. It is good for 24 hours.
+              If that address has a FORGE account still waiting to be set up, a new
+              link is on its way. Open it and choose your password.
             </p>
           ) : (
             <form onSubmit={onSubmit} className="mt-6 space-y-4">

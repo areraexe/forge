@@ -5,7 +5,7 @@ Kept because "the email never arrived" is otherwise unanswerable. With this,
 the question splits into three that each have an answer: did we try, did the
 server accept it, and what address did it go to.
 
-No message body is stored. Verification links and generated credentials pass
+No message body is stored. Verification, invitation and password-setup links pass
 through here, and a table holding them would be a far better target than the
 password hashes it sits next to.
 """

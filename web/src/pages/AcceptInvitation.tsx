@@ -1,10 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { MailCheck, XCircle } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { XCircle } from "lucide-react";
 import { api, toForgeError } from "@/api/client";
 import { useReference } from "@/api/queries";
 import { AuthFooter, AuthLayout } from "@/components/layout/AuthLayout";
 import { Button, Field, FormError, Input, Loading, Pill, Select } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { AFTER_SIGN_IN } from "@/features/auth/afterSignIn";
+import {
+  ChoosePasswordFields,
+  passwordReady,
+} from "@/features/auth/ChoosePasswordFields";
+import type { Session } from "@/features/auth/AuthContext";
 import type { InvitationPreview } from "@/api/types";
 
 /**
@@ -14,20 +21,36 @@ import type { InvitationPreview } from "@/api/types";
  * what capacity, and what they wrote. Nobody should have to commit to an
  * account before seeing what they are being asked to join, and a bare form
  * behind a link from a stranger reads like a phishing page.
+ *
+ * The password is chosen here rather than mailed afterwards. Opening this
+ * link is already proof of the mailbox, so a second email would add a wait
+ * and establish nothing; accepting therefore ends with the member signed in
+ * and on their dashboard, not at a sign-in form.
  */
 export function AcceptInvitation() {
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
   const { data: reference } = useReference();
+  const navigate = useNavigate();
+  const { adoptSession } = useAuth();
 
   const [invitation, setInvitation] = useState<InvitationPreview | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "invalid" | "done">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "invalid">("loading");
   const [message, setMessage] = useState("");
   const [form, setForm] = useState({ full_name: "", programme_id: "", year_of_study: "" });
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // See SetPassword: StrictMode fires this twice, and the later failure must
+  // not overwrite the earlier success.
+  const looked = useRef(false);
+
   useEffect(() => {
+    if (looked.current) return;
+    looked.current = true;
+
     if (!token) {
       setState("invalid");
       setMessage("That link is missing its token. Use the link from your email exactly as it was sent.");
@@ -51,19 +74,23 @@ export function AcceptInvitation() {
     setBusy(true);
     setError(null);
     try {
-      await api.post("/accounts/accept-invitation/", {
+      const { data } = await api.post<Session>("/accounts/accept-invitation/", {
         token,
+        password,
         full_name: form.full_name,
         programme_id: form.programme_id || undefined,
         year_of_study: form.year_of_study ? Number(form.year_of_study) : undefined,
       });
-      setState("done");
+      adoptSession(data);
+      navigate(AFTER_SIGN_IN, { replace: true });
     } catch (caught) {
       setError(toForgeError(caught).message);
-    } finally {
       setBusy(false);
     }
   }
+
+  const similarTo = [form.full_name, invitation?.email.split("@")[0] ?? ""];
+  const ready = passwordReady(password, confirmation, similarTo);
 
   return (
     <AuthLayout wide>
@@ -85,24 +112,6 @@ export function AcceptInvitation() {
                 className="inline-block mt-7 text-sm text-brand-600 font-medium hover:underline"
               >
                 Back to sign in
-              </Link>
-            </div>
-          ) : null}
-
-          {state === "done" ? (
-            <div className="text-center">
-              <MailCheck className="size-12 text-brand-600 mx-auto" aria-hidden />
-              <h1 className="text-2xl font-bold text-strong mt-5">Your account is ready</h1>
-              <p className="text-sm text-body mt-3 leading-relaxed">
-                We have sent your sign-in details to{" "}
-                <strong className="text-strong">{invitation?.email}</strong>. You will
-                choose your own password the first time you sign in.
-              </p>
-              <Link
-                to="/sign-in"
-                className="inline-flex items-center justify-center mt-7 h-11 px-6 rounded-lg bg-brand-600 text-white font-medium hover:bg-brand-700"
-              >
-                Go to sign in
               </Link>
             </div>
           ) : null}
@@ -177,13 +186,28 @@ export function AcceptInvitation() {
                   </div>
                 ) : null}
 
-                <Button type="submit" loading={busy} className="w-full" size="lg">
+                <ChoosePasswordFields
+                  password={password}
+                  confirmation={confirmation}
+                  onPassword={setPassword}
+                  onConfirmation={setConfirmation}
+                  similarTo={similarTo}
+                />
+
+                <Button
+                  type="submit"
+                  loading={busy}
+                  disabled={!ready}
+                  className="w-full"
+                  size="lg"
+                >
                   Accept and create my account
                 </Button>
 
                 <p className="text-xs text-muted leading-relaxed">
-                  We will email your sign-in details to {invitation.email}. You choose
-                  your own password the first time you sign in.
+                  You will be signed in straight away. After this you sign in with{" "}
+                  {invitation.email} and the password you just chose — there is no
+                  temporary one to wait for.
                 </p>
               </form>
             </>

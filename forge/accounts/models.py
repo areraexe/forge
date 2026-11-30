@@ -189,6 +189,23 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
         ALUMNUS = "alumnus", "Alumnus"
         EXTERNAL = "external", "External mentor or partner"
 
+    class Onboarding(models.TextChoices):
+        """
+        How the account got here, which is what the domain rule turns on.
+
+        Somebody who walked up to the open registration form proved nothing
+        except that they can read the mailbox they typed, so that mailbox has
+        to be a University one. Somebody a steward invited was vouched for by
+        a named member of the platform, and the invitation row records who --
+        which is a different, and for these purposes sufficient, kind of
+        evidence. Storing it means the distinction survives in the data: you
+        can always ask which student accounts rest on a mailbox and which rest
+        on somebody's word.
+        """
+
+        SELF_REGISTERED = "self_registered", "Registered themselves"
+        INVITED = "invited", "Invited by a steward"
+
     class Status(models.TextChoices):
         PENDING = "pending", "Pending email verification"
         ACTIVE = "active", "Active"
@@ -268,13 +285,20 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
     accepted_conduct_version = models.CharField(max_length=16, blank=True)
     must_change_password = models.BooleanField(
         default=False,
-        help_text="Set when the platform generated the password. The member is held "
-                  "at the change-password screen until they choose their own, so a "
-                  "credential that has travelled through email does not stay valid.",
+        help_text="Holds the member at the change-password screen until they choose "
+                  "a new one. Nothing sets it during onboarding any more -- new "
+                  "accounts choose their own password through a setup link and so "
+                  "never hold one they did not pick. It remains for the case where "
+                  "a password has to be forced out of use.",
     )
     invited_by = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="invitees",
+    )
+    onboarding = models.CharField(
+        max_length=16, choices=Onboarding.choices, default=Onboarding.SELF_REGISTERED,
+        help_text="Which route created this account. Invited accounts are exempt "
+                  "from the University domain rule; self-registered ones are not.",
     )
 
     # -- Django flags -------------------------------------------------------
@@ -309,16 +333,21 @@ class User(AbstractBaseUser, PermissionsMixin, BaseModel):
                 "recovery_email": "Use a personal address that will outlast your "
                                   "University account."
             })
-        if self.kind == self.Kind.STUDENT and not self.is_university_email(self.email):
-            # Staff, alumni and external partners arrive by invitation and are
-            # exempt -- they have a different `kind`. A student account is not,
-            # and no invitation overrides this: that a member is a student here
-            # is the one claim the platform makes about them, and it rests on
-            # the mailbox rather than on somebody vouching.
+        if (
+            self.kind == self.Kind.STUDENT
+            and self.onboarding == self.Onboarding.SELF_REGISTERED
+            and not self.is_university_email(self.email)
+        ):
+            # The rule guards the open door, not every door. Anyone can reach
+            # the registration form, so there the mailbox is the only evidence
+            # available and it has to be a University one. An invitation is a
+            # named steward putting their name to this person, recorded in the
+            # Invitation row, and that is what invitations are for -- so an
+            # invited account may use any address, whatever its kind.
             raise ValidationError({
-                "email": "A student account must use a University email address. "
-                         "For staff, alumni or external partners, set the account "
-                         "type accordingly."
+                "email": "Registering as a student needs a University email "
+                         "address. Somebody without one has to be invited by a "
+                         "steward instead."
             })
 
     @staticmethod
@@ -537,6 +566,74 @@ class EmailVerification(BaseModel):
         return self.consumed_at is None and self.expires_at > timezone.now() and self.attempts < 10
 
 
+class PasswordSetup(BaseModel):
+    """
+    A single-use link that lets somebody choose their first password.
+
+    This replaces mailing a generated password. Both do the same job -- prove
+    the person can read the mailbox before the account becomes usable -- but a
+    generated password does it by leaving a working credential sitting in an
+    inbox indefinitely, where it stays valid until somebody gets round to
+    replacing it. A setup link expires on its own, works once, and grants
+    exactly one power: setting a password. Nothing worth stealing is left
+    behind in the mailbox afterwards.
+
+    Only a hash of the token is stored, for the same reason as
+    EmailVerification and Invitation.
+    """
+
+    class Reason(models.TextChoices):
+        NEW_ACCOUNT = "new_account", "New account"
+        RESET = "reset", "Password reset by a steward"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="password_setups")
+    reason = models.CharField(max_length=16, choices=Reason.choices,
+                              default=Reason.NEW_ACCOUNT)
+    token_hash = models.CharField(max_length=64, db_index=True)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "consumed_at"])]
+
+    def __str__(self) -> str:
+        return f"Password setup for {self.user_id} ({self.reason})"
+
+    @classmethod
+    def issue(cls, user, reason: str = Reason.NEW_ACCOUNT):
+        """
+        Create a setup link and return (instance, plaintext_token).
+
+        Any setup link already outstanding for this user is consumed first. A
+        steward who resets a password twice, or a member who asks for the mail
+        again, should not leave two live links behind: the older one is in an
+        older message, which is the one more likely to have leaked.
+        """
+        from .services import hash_token  # local import: avoids a cycle
+
+        cls.objects.filter(user=user, consumed_at__isnull=True).update(
+            consumed_at=timezone.now()
+        )
+        token = secrets.token_urlsafe(32)
+        instance = cls.objects.create(
+            user=user,
+            reason=reason,
+            token_hash=hash_token(token),
+            expires_at=timezone.now()
+            + timedelta(hours=settings.PASSWORD_SETUP_TTL_HOURS),
+        )
+        return instance, token
+
+    @property
+    def is_usable(self) -> bool:
+        return (self.consumed_at is None
+                and self.expires_at > timezone.now()
+                and self.attempts < 10)
+
+
 class Invitation(BaseModel):
     """
     An invitation to join FORGE.
@@ -563,9 +660,9 @@ class Invitation(BaseModel):
     full_name = models.CharField(max_length=160, blank=True)
     kind = models.CharField(
         max_length=12, choices=User.Kind.choices, default=User.Kind.STUDENT,
-        help_text="What sort of account this creates. Anything other than 'student' "
-                  "is exempt from the University domain check, which is the whole "
-                  "reason invitations exist.",
+        help_text="What sort of account this creates. An invited account of any "
+                  "kind is exempt from the University domain check -- being "
+                  "vouched for by a steward is what invitations are for.",
     )
     role = models.CharField(
         max_length=32, choices=RoleGrant.Role.choices, blank=True,

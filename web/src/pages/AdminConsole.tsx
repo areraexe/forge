@@ -161,7 +161,7 @@ function Overview() {
             <Row
               label="Never signed in"
               value={data.members.never_signed_in}
-              hint="Credentials sent but never used"
+              hint="Sign-up link sent but never used"
             />
           </div>
         </Card>
@@ -352,7 +352,7 @@ function Members() {
                     }
                     icon={<KeyRound className="size-3.5" aria-hidden />}
                   >
-                    Reissue credentials
+                    Reset password
                   </Button>
                   <Button
                     size="sm"
@@ -436,7 +436,6 @@ function Members() {
 
 function Invitations() {
   const { data, isLoading } = useInvitations();
-  const { data: reference } = useReference();
   const { invite, resendInvitation, revokeInvitation } = useAdminMutations();
   const [form, setForm] = useState({
     email: "",
@@ -451,16 +450,6 @@ function Invitations() {
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
     setForm((current) => ({ ...current, [key]: event.target.value }));
 
-  const domains = reference?.identity?.university_email_domains ?? [];
-  const isUniversityAddress =
-    form.email.includes("@") &&
-    domains.some((d) => {
-      const host = form.email.split("@").pop()?.toLowerCase() ?? "";
-      return host === d.toLowerCase() || host.endsWith(`.${d.toLowerCase()}`);
-    });
-  const studentNeedsUniversityEmail =
-    form.kind === "student" && form.email.includes("@") && !isUniversityAddress;
-
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,380px)_1fr] items-start">
       <Card>
@@ -470,10 +459,11 @@ function Invitations() {
         />
         <div className="p-5 pt-3 space-y-4">
           <p className="text-sm text-muted">
-            Students with a University address register themselves and are never
-            invited. This is for staff, alumni returning to mentor, and external
-            partners — whose accounts skip the domain check, which is why each one
-            is issued by a named person.
+            Most students register themselves with their University address. An
+            invitation covers everyone that does not reach — staff, alumni
+            returning to mentor, external partners, and students whose University
+            mailbox is not working. Any address will do here; your name on the
+            invitation is what stands in for the domain check.
           </p>
 
           <FormError message={error} />
@@ -487,20 +477,6 @@ function Invitations() {
             <Input type="email" value={form.email} onChange={set("email")} />
           </Field>
 
-          {/*
-            Caught here rather than when the invitee clicks the link. A student
-            account has to be on a University domain — that is the one claim
-            the platform makes about its members — and failing at acceptance
-            blames somebody who did nothing wrong and cannot fix it.
-          */}
-          {studentNeedsUniversityEmail ? (
-            <p className="rounded-lg border border-ember-300 bg-ember-50 px-3.5 py-2.5 text-sm text-ember-800 dark:border-ember-700 dark:bg-ember-700/15 dark:text-ember-200">
-              That is not a University address, so it cannot become a student
-              account — students register themselves. Choose{" "}
-              <strong>External partner</strong>, <strong>University staff</strong>{" "}
-              or <strong>Alumnus</strong> instead.
-            </p>
-          ) : null}
           <Field label="Name" hint="Optional — they can set it themselves.">
             <Input value={form.full_name} onChange={set("full_name")} />
           </Field>
@@ -542,7 +518,7 @@ function Invitations() {
           <Button
             className="w-full"
             loading={invite.isPending}
-            disabled={!form.email.trim() || studentNeedsUniversityEmail}
+            disabled={!form.email.trim()}
             icon={<Send className="size-4" aria-hidden />}
             onClick={async () => {
               setError(null);

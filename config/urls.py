@@ -17,6 +17,7 @@ api_v1 = [
     path("projects/", include("forge.projects.urls")),
     path("workspace/", include("forge.workspace.urls")),
     path("contributions/", include("forge.contributions.urls")),
+    path("evidence/", include("forge.evidence.urls")),
     path("recognition/", include("forge.recognition.urls")),
     path("community/", include("forge.community.urls")),
     path("showcase/", include("forge.showcase.urls")),

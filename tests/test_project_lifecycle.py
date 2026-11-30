@@ -30,12 +30,22 @@ class TestTransitionTable:
             transition(project, Project.Status.RECRUITING, actor=project.lead)
 
     def test_the_full_happy_path(self, approved_project, mentor):
+        from forge.evidence.services import add_artefact
+
         assert approved_project.status == Project.Status.RECRUITING
         assert approved_project.stage == 3
 
         for status in (Project.Status.BUILDING, Project.Status.IN_REVIEW,
-                       Project.Status.DOCUMENTING, Project.Status.COMPLETED):
+                       Project.Status.DOCUMENTING):
             transition(approved_project, status, actor=approved_project.lead)
+
+        # Completion needs something to show for it. This is the point the
+        # requirements relaxed at proposal time come back.
+        add_artefact(actor=approved_project.lead, project=approved_project,
+                     title="Demonstration video", kind="video",
+                     url="https://example.com/demo", check_now=False)
+        transition(approved_project, Project.Status.COMPLETED,
+                   actor=approved_project.lead)
 
         approved_project.refresh_from_db()
         assert approved_project.status == Project.Status.COMPLETED
@@ -55,10 +65,72 @@ class TestTransitionTable:
 
 
 class TestSubmissionGate:
-    def test_a_proposal_with_no_roles_is_refused(self, project):
+    """
+    What a proposal must have before a reviewer looks at it, and -- more
+    importantly -- what it need not have.
+
+    The bar is deliberately low: what it is, what it solves, what skills it
+    needs. A student with a real problem and no plan yet is who the platform
+    is for, and demanding objectives, dates and a staffing structure up front
+    turns a half-formed good idea into no idea at all.
+    """
+
+    def test_an_idea_with_no_plan_is_enough_to_submit(self, bare_project, area, skill):
+        """The case the whole relaxation exists for."""
+        bare_project.summary = "A way for clinic patients to see the queue."
+        bare_project.problem_statement = "Patients wait without knowing how long."
+        bare_project.save()
+        bare_project.discipline_areas.add(area)
+        bare_project.skills_needed.add(skill)
+
+        # No objectives, no roles, no dates, no effort estimate.
+        assert bare_project.objectives == ""
+        assert not bare_project.roles.exists()
+
+        submit_for_review(bare_project, actor=bare_project.lead)
+        bare_project.refresh_from_db()
+        assert bare_project.status == Project.Status.SUBMITTED
+
+    def test_a_proposal_with_no_roles_is_accepted(self, project):
+        """Roles used to be required here. They are a recruiting concern."""
+        submit_for_review(project, actor=project.lead)
+        project.refresh_from_db()
+        assert project.status == Project.Status.SUBMITTED
+
+    def test_what_it_solves_is_required(self, bare_project, area, skill):
+        bare_project.summary = "Something useful."
+        bare_project.save()
+        bare_project.discipline_areas.add(area)
+        bare_project.skills_needed.add(skill)
+
         with pytest.raises(DomainRuleViolation) as exc:
-            submit_for_review(project, actor=project.lead)
-        assert exc.value.code == "no_roles"
+            submit_for_review(bare_project, actor=bare_project.lead)
+        assert exc.value.code == "incomplete_proposal"
+        assert "problem it solves" in str(exc.value.detail)
+
+    def test_the_skills_it_needs_are_required(self, bare_project, area):
+        bare_project.summary = "A way for clinic patients to see the queue."
+        bare_project.problem_statement = "Patients wait without knowing how long."
+        bare_project.save()
+        bare_project.discipline_areas.add(area)
+
+        with pytest.raises(DomainRuleViolation) as exc:
+            submit_for_review(bare_project, actor=bare_project.lead)
+        assert exc.value.code == "incomplete_proposal"
+        assert "skill" in str(exc.value.detail)
+
+    def test_the_error_lists_everything_missing_at_once(self, bare_project):
+        """
+        One round trip, not four. A gate that reveals one missing field per
+        attempt is how a student gives up on the third try.
+        """
+        with pytest.raises(DomainRuleViolation) as exc:
+            submit_for_review(bare_project, actor=bare_project.lead)
+        detail = str(exc.value.detail)
+        assert "summary" in detail
+        assert "problem it solves" in detail
+        assert "skill" in detail
+        assert "discipline area" in detail
 
     def test_only_the_lead_may_submit(self, project, role, peer):
         with pytest.raises(NotEligible):
@@ -73,6 +145,7 @@ class TestSubmissionGate:
                 problem_statement="p", objectives="o", lead=student,
             )
             project.discipline_areas.add(area)
+            project.skills_needed.add(skill)
             ProjectRole.objects.create(project=project, title="Dev", description="d")
             if index < 2:
                 submit_for_review(project, actor=student)

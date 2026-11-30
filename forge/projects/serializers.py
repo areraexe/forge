@@ -11,6 +11,7 @@ from forge.accounts.serializers import (
     PublicUserSerializer,
     SkillSerializer,
 )
+from forge.evidence.serializers import ArtefactSerializer
 
 from .models import (
     Application,
@@ -50,6 +51,17 @@ class MembershipSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ProjectReadinessSerializer(serializers.Serializer):
+    """Documents the shape of `Project.readiness` for the schema."""
+
+    missing_to_submit = serializers.ListField(child=serializers.CharField())
+    missing_to_recruit = serializers.ListField(child=serializers.CharField())
+    missing_to_complete = serializers.ListField(child=serializers.CharField())
+    can_submit = serializers.BooleanField()
+    can_recruit = serializers.BooleanField()
+    can_complete = serializers.BooleanField()
+
+
 class ProjectListSerializer(serializers.ModelSerializer):
     lead = PublicUserSerializer(read_only=True)
     discipline_areas = DisciplineAreaSerializer(many=True, read_only=True)
@@ -58,11 +70,12 @@ class ProjectListSerializer(serializers.ModelSerializer):
     open_roles = serializers.SerializerMethodField()
     team_size = serializers.SerializerMethodField()
     is_cross_disciplinary = serializers.BooleanField(read_only=True)
+    skills_needed = SkillSerializer(many=True, read_only=True)
 
     class Meta:
         model = Project
         fields = ["id", "title", "slug", "summary", "status", "status_display", "stage",
-                  "lead", "discipline_areas", "open_roles", "team_size",
+                  "lead", "discipline_areas", "skills_needed", "open_roles", "team_size",
                   "is_cross_disciplinary", "is_open_source", "effort_hours_per_week",
                   "target_completion_on", "last_activity_at", "created_at"]
 
@@ -82,15 +95,35 @@ class ProjectDetailSerializer(ProjectListSerializer):
     is_stale = serializers.BooleanField(read_only=True)
     permitted_transitions = serializers.SerializerMethodField()
     my_role = serializers.SerializerMethodField()
+    readiness = serializers.SerializerMethodField()
+    artefacts = serializers.SerializerMethodField()
 
     class Meta(ProjectListSerializer.Meta):
         fields = [*ProjectListSerializer.Meta.fields,
             "problem_statement", "objectives", "roles", "memberships", "mentor",
             "school_spread", "is_stale", "starts_on", "licence", "repository_url",
             "ownership_terms", "ownership_agreed_at", "visibility",
-            "permitted_transitions", "my_role", "submitted_at", "approved_at",
-            "completed_at",
+            "permitted_transitions", "my_role", "readiness", "artefacts",
+            "submitted_at", "approved_at", "completed_at",
         ]
+
+    @extend_schema_field(ProjectReadinessSerializer)
+    def get_readiness(self, obj) -> dict:
+        """
+        What is still outstanding, at each gate.
+
+        Returned to everyone rather than only the lead: a reviewer deciding
+        whether a proposal is ready, and a student deciding whether to join,
+        both benefit from seeing the same checklist the lead sees.
+        """
+        return obj.readiness
+
+    @extend_schema_field(ArtefactSerializer(many=True))
+    def get_artefacts(self, obj) -> list:
+        return ArtefactSerializer(
+            obj.artefacts.select_related("added_by").all(), many=True,
+            context=self.context,
+        ).data
 
     @extend_schema_field(MembershipSerializer(many=True))
     def get_memberships(self, obj):
@@ -112,17 +145,40 @@ class ProjectDetailSerializer(ProjectListSerializer):
 
 
 class ProjectWriteSerializer(serializers.ModelSerializer):
+    """
+    Creating and editing a proposal.
+
+    Almost everything is optional, including on create. A proposal is a
+    working document that gets filled in over days, and a form that refuses
+    to save until it is complete forces students to hold the draft in a
+    notes app instead -- which is where half of them abandon it. What is
+    actually required is enforced at the point it matters, by
+    `submit_for_review`; see `Project.missing_to_submit`.
+    """
+
     discipline_area_ids = serializers.PrimaryKeyRelatedField(
         queryset=DisciplineArea.objects.filter(is_active=True),
-        source="discipline_areas", many=True, write_only=True,
+        source="discipline_areas", many=True, write_only=True, required=False,
+    )
+    skill_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Skill.objects.all(), source="skills_needed", many=True,
+        write_only=True, required=False,
     )
 
     class Meta:
         model = Project
         fields = ["title", "summary", "problem_statement", "objectives",
-                  "discipline_area_ids", "starts_on", "target_completion_on",
-                  "effort_hours_per_week", "is_open_source", "licence",
-                  "repository_url", "visibility", "ownership_terms"]
+                  "discipline_area_ids", "skill_ids", "starts_on",
+                  "target_completion_on", "effort_hours_per_week",
+                  "is_open_source", "licence", "repository_url", "visibility",
+                  "ownership_terms"]
+        extra_kwargs = {
+            # A draft may be saved with a title alone. The summary and problem
+            # statement are what submission requires, not what saving requires.
+            "summary": {"required": False, "allow_blank": True},
+            "problem_statement": {"required": False, "allow_blank": True},
+            "objectives": {"required": False, "allow_blank": True},
+        }
 
     def validate(self, attrs):
         if attrs.get("is_open_source") and not attrs.get("licence"):

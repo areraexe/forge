@@ -226,9 +226,10 @@ class TestVotesDoNotEarnPoints:
 
 class TestProjectCompletionCounts:
     def test_completing_a_project_updates_standing(self, approved_project, peer,
-                                                   mentor, levels):
+                                                   mentor, levels, attach_evidence):
         add_member(approved_project, peer, actor=approved_project.lead)
         settle(approved_project, peer, mentor)
+        attach_evidence(approved_project)
 
         for status in (Project.Status.BUILDING, Project.Status.IN_REVIEW,
                        Project.Status.DOCUMENTING, Project.Status.COMPLETED):

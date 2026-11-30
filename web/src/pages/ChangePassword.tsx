@@ -6,6 +6,7 @@ import { useAccountMutations } from "@/api/queries";
 import { useAuth } from "@/features/auth/useAuth";
 import { AuthFooter, AuthLayout } from "@/components/layout/AuthLayout";
 import { Button, Field, FormError, Input } from "@/components/ui";
+import { AFTER_SIGN_IN } from "@/features/auth/afterSignIn";
 
 /**
  * The forced password change.
@@ -37,7 +38,7 @@ export function ChangePassword() {
         new_password: next,
       });
       await refreshMember();
-      navigate("/dashboard", { replace: true });
+      navigate(AFTER_SIGN_IN, { replace: true });
     } catch (caught) {
       const failure = toForgeError(caught);
       setError(failure.message);

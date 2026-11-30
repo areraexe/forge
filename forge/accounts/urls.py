@@ -14,6 +14,7 @@ from .views import (
     MeView,
     MyDataView,
     MySkillsViewSet,
+    PasswordSetupView,
     RecoveryEmailView,
     ReferenceDataView,
     RegistrationView,
@@ -38,6 +39,7 @@ urlpatterns = [
     # Joining
     path("register/", RegistrationView.as_view(), name="register"),
     path("accept-invitation/", AcceptInvitationView.as_view(), name="accept-invitation"),
+    path("password-setup/", PasswordSetupView.as_view(), name="password-setup"),
     path("verify-email/", VerifyEmailView.as_view(), name="verify-email"),
     path("resend-verification/", ResendVerificationView.as_view(), name="resend-verification"),
     path("slug-availability/", SlugAvailabilityView.as_view(), name="slug-availability"),

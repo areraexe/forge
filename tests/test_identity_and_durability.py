@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from forge.accounts.models import User
 from forge.accounts.services import (
+    complete_password_setup,
     deprovision,
     erase_user,
     export_personal_data,
@@ -27,12 +28,13 @@ pytestmark = pytest.mark.django_db
 
 class TestRegistration:
     """
-    Joining, under the credentials-by-email rule.
+    Joining, under the setup-link rule.
 
-    Students do not choose a password. The platform generates one and sends it
-    to the University address, so opening an account requires being able to
-    read that mailbox. That is the whole anti-fake-account mechanism, and these
-    tests are what keep somebody from quietly reintroducing a password field.
+    Nobody types a password into the registration form. The platform mails a
+    single-use link to the University address, and only somebody who can read
+    that mailbox can turn the registration into an account. That is the whole
+    anti-fake-account mechanism, and these tests are what keep somebody from
+    quietly reintroducing a password field.
     """
 
     def test_a_non_university_address_is_refused(self, programme):
@@ -41,69 +43,114 @@ class TestRegistration:
                              programme=programme)
         assert exc.value.code == "not_university_email"
 
-    def test_the_account_is_usable_immediately(self, programme):
+    def test_the_account_cannot_be_signed_into_until_the_link_is_used(self, programme):
         """
-        No separate verification step. Receiving the credentials *is* the
-        proof of address, so making somebody click a second link would add
-        friction without adding any assurance.
+        The gap between registering and setting a password is the only part of
+        this flow an attacker can reach without the mailbox, so there must be
+        nothing in it: no password, not even an unknown one.
         """
-        user, _ = register_student(
+        user, token = register_student(
             email="new.student@ouk.ac.ke", full_name="New Student",
             programme=programme,
         )
+        assert token
+        assert user.has_usable_password() is False
+        assert user.status == User.Status.PENDING
+        assert user.email_verified_at is None
+        assert user.is_verified_member is False
+
+    def test_using_the_link_sets_the_password_and_opens_the_account(self, programme):
+        """
+        Holding the link is the proof of address, so setting the password is
+        also where the account becomes verified and active. One click, one
+        form, and there is no second link to wait for.
+        """
+        user, token = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        user = complete_password_setup(token=token, password="rafiki-anga-2026")
+
+        assert user.check_password("rafiki-anga-2026")
         assert user.status == User.Status.ACTIVE
-        assert user.is_verified_member is True
         assert user.email_verified_at is not None
+        assert user.is_verified_member is True
+        # Nothing was forced on them, so there is nothing to be held back to
+        # replace.
+        assert user.must_change_password is False
 
-    def test_a_generated_password_must_be_replaced(self, programme):
-        user, password = register_student(
+    def test_a_setup_link_works_once(self, programme):
+        _, token = register_student(
             email="new.student@ouk.ac.ke", full_name="New Student",
             programme=programme,
         )
-        assert user.must_change_password is True
-        assert user.check_password(password)
+        complete_password_setup(token=token, password="rafiki-anga-2026")
 
-    def test_a_generated_password_can_actually_be_typed(self):
+        with pytest.raises(DomainRuleViolation) as exc:
+            complete_password_setup(token=token, password="something-else-77")
+        assert exc.value.code == "invalid_setup_link"
+
+    def test_an_expired_setup_link_is_refused(self, programme):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from forge.accounts.models import PasswordSetup
+
+        _, token = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        PasswordSetup.objects.update(expires_at=timezone.now() - timedelta(hours=1))
+
+        with pytest.raises(DomainRuleViolation) as exc:
+            complete_password_setup(token=token, password="rafiki-anga-2026")
+        assert exc.value.code == "invalid_setup_link"
+
+    def test_issuing_a_new_link_retires_the_previous_one(self, programme):
         """
-        It is read off a phone and typed into a laptop, so transcribing it has
-        to be hard to get wrong. The first real attempt at this failed: a
-        mixed-case string lost a character and shifted another.
+        Two live links mean two live ways in, and the older one sits in the
+        older message -- the one likelier to have been forwarded or leaked.
         """
-        import re
+        from forge.accounts.models import PasswordSetup
 
-        from forge.accounts.services import generated_password
+        user, first = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        _, second = PasswordSetup.issue(user)
 
-        for _ in range(60):
-            password = generated_password()
-            # Grouped like a product key: the groups give the eye somewhere to
-            # rest and make a dropped character obvious.
-            assert re.fullmatch(r"[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}", password), password
-            # No character anybody confuses for another.
-            assert not set(password) & set("ilo01"), password
-            # No shift key: every uppercase pair is a chance to mistype.
-            assert password == password.lower()
+        with pytest.raises(DomainRuleViolation):
+            complete_password_setup(token=first, password="rafiki-anga-2026")
+        assert complete_password_setup(token=second, password="rafiki-anga-2026")
 
-    def test_generated_passwords_do_not_repeat(self):
-        from forge.accounts.services import generated_password
+    def test_only_a_hash_of_the_setup_token_is_stored(self, programme):
+        from forge.accounts.models import PasswordSetup
 
-        assert len({generated_password() for _ in range(500)}) == 500
+        _, token = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        stored = PasswordSetup.objects.get().token_hash
+        assert token not in stored
+        assert len(stored) == 64
 
-    def test_the_credentials_are_emailed_to_the_university_address(self, programme):
+    def test_the_setup_link_is_emailed_to_the_university_address(self, programme):
         from forge.common.models_mail import EmailLog
 
-        user, password = register_student(
+        user, token = register_student(
             email="new.student@ouk.ac.ke", full_name="New Student",
             programme=programme,
         )
         assert len(mail.outbox) == 1
         assert mail.outbox[0].to == [user.email]
-        assert password in mail.outbox[0].body
+        assert token in mail.outbox[0].body
 
         entry = EmailLog.objects.get()
         assert entry.status == EmailLog.Status.SENT
-        assert entry.template == "credentials"
+        assert entry.template == "password_setup"
         # The log must never carry the credential it announced.
-        assert password not in str(entry.__dict__)
+        assert token not in str(entry.__dict__)
 
     def test_an_existing_address_cannot_be_used_twice(self, programme):
         register_student(email="new.student@ouk.ac.ke", full_name="New Student",
@@ -319,35 +366,69 @@ class TestSignIn:
         assert response.status_code == 400
         assert "email_not_verified" in str(response.data)
 
-    def test_a_generated_password_is_flagged_for_replacement_at_sign_in(
-        self, api, programme
-    ):
-        user, password = register_student(
+    def test_an_account_awaiting_its_setup_link_cannot_sign_in(self, api, programme):
+        """
+        Registering is not itself a way in. Until the link is used there is no
+        password to present, and no password presented can match one.
+        """
+        user, _ = register_student(
             email="new.student@ouk.ac.ke", full_name="New Student",
             programme=programme,
         )
         response = api.post("/api/v1/accounts/token/", {
-            "email": user.email, "password": password,
+            "email": user.email, "password": "",
         }, format="json")
 
-        assert response.status_code == 200
-        # The client uses this to hold the member at the change-password screen.
-        assert response.data["member"]["must_change_password"] is True
+        assert response.status_code in (400, 401)
 
-    def test_choosing_a_password_clears_the_flag(self, api, programme):
-        user, password = register_student(
+    def test_setting_a_password_returns_a_working_session(self, api, programme):
+        """
+        Somebody who has just chosen a password should not then be asked to
+        type it into a sign-in form. The response signs them in.
+        """
+        user, token = register_student(
             email="new.student@ouk.ac.ke", full_name="New Student",
             programme=programme,
         )
-        api.force_authenticate(user=user)
-        response = api.post("/api/v1/accounts/me/password/", {
-            "current_password": password, "new_password": "my-own-choice-2026",
+        response = api.post("/api/v1/accounts/password-setup/", {
+            "token": token, "password": "my-own-choice-2026",
         }, format="json")
 
         assert response.status_code == 200
-        user.refresh_from_db()
-        assert user.must_change_password is False
-        assert user.check_password("my-own-choice-2026")
+        assert response.data["access"]
+        assert response.data["refresh"]
+        assert response.data["member"]["email"] == user.email
+        assert response.data["member"]["must_change_password"] is False
+        # And the password really is set, not merely reported as set.
+        assert api.post("/api/v1/accounts/token/", {
+            "email": user.email, "password": "my-own-choice-2026",
+        }, format="json").status_code == 200
+
+    def test_the_setup_endpoint_refuses_a_weak_password(self, api, programme):
+        _, token = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        response = api.post("/api/v1/accounts/password-setup/", {
+            "token": token, "password": "password123",
+        }, format="json")
+
+        assert response.status_code == 400
+
+    def test_the_setup_screen_can_look_without_spending_the_link(self, api, programme):
+        user, token = register_student(
+            email="new.student@ouk.ac.ke", full_name="New Student",
+            programme=programme,
+        )
+        preview = api.get(f"/api/v1/accounts/password-setup/?token={token}")
+
+        assert preview.status_code == 200
+        assert preview.data["email"] == user.email
+        assert preview.data["full_name"] == "New Student"
+        # Looking must not have consumed it.
+        assert api.post("/api/v1/accounts/password-setup/", {
+            "token": token, "password": "my-own-choice-2026",
+        }, format="json").status_code == 200
 
     def test_a_verified_account_signs_in(self, api, student):
         response = api.post("/api/v1/accounts/token/", {

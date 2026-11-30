@@ -30,6 +30,8 @@ export type Membership = S["Membership"];
 export type ProjectReview = S["ProjectReview"];
 export type StageTransition = S["StageTransition"];
 export type RoleSuggestion = S["RoleSuggestion"];
+export type Artefact = S["Artefact"];
+export type ArtefactKind = NonNullable<Artefact["kind"]>;
 
 export type Contribution = S["Contribution"];
 export type Attestation = S["Attestation"];
@@ -88,7 +90,7 @@ export type ReferenceData = {
   identity: {
     oidc_enabled: boolean;
     university_email_domains: string[];
-    credentials_by_email: boolean;
+    password_by_setup_link: boolean;
   };
   schools: School[];
   programmes: Programme[];

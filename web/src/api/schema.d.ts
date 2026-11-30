@@ -16,8 +16,9 @@ export interface paths {
          *
          *     GET shows who invited you and in what capacity, without consuming the
          *     token — nobody should have to commit to an account before seeing what they
-         *     are being asked to join. POST creates the account and emails its
-         *     credentials, exactly as open registration does.
+         *     are being asked to join. POST creates the account with the password chosen
+         *     on that same screen and returns a session, so accepting an invitation is
+         *     one form and one click rather than a form, an email and a second link.
          */
         get: operations["accounts_accept_invitation_retrieve"];
         put?: never;
@@ -26,8 +27,9 @@ export interface paths {
          *
          *     GET shows who invited you and in what capacity, without consuming the
          *     token — nobody should have to commit to an account before seeing what they
-         *     are being asked to join. POST creates the account and emails its
-         *     credentials, exactly as open registration does.
+         *     are being asked to join. POST creates the account with the password chosen
+         *     on that same screen and returns a session, so accepting an invitation is
+         *     one form and one click rather than a form, an email and a second link.
          */
         post: operations["accounts_accept_invitation_create"];
         delete?: never;
@@ -164,12 +166,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Issue a fresh generated password and email it.
+         * @description Retire the current password and email a link for choosing a new one.
          *
-         *     The platform has no self-service password reset, on purpose: a reset
-         *     link is a second credential travelling by email, and the account can
-         *     already be recovered through the same mailbox. A steward doing it
-         *     leaves an audit row naming who asked and who acted.
+         *     There is no self-service reset, on purpose, so this is the only route
+         *     back in for somebody locked out — and a steward doing it leaves an
+         *     audit row naming who acted. The existing password stops working at
+         *     once rather than when the link is used: a reset is usually asked for
+         *     because the old one may be in the wrong hands, and leaving it live
+         *     until the member gets round to their email defeats the request.
          */
         post: operations["accounts_admin_members_reset_password_create"];
         delete?: never;
@@ -515,6 +519,46 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["accounts_my_skills_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/accounts/password-setup/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Choose a password from a link.
+         *
+         *     GET describes the link without spending it, so the screen can say whose
+         *     account this is before asking for anything. POST sets the password and
+         *     returns a session, because a member who has just proved their mailbox and
+         *     chosen a password has nothing left to prove at a sign-in form.
+         *
+         *     Throttled as a sign-in rather than as a registration: the token is a
+         *     credential, and an unthrottled endpoint that accepts one is somewhere to
+         *     guess at them.
+         */
+        get: operations["accounts_password_setup_retrieve"];
+        put?: never;
+        /**
+         * @description Choose a password from a link.
+         *
+         *     GET describes the link without spending it, so the screen can say whose
+         *     account this is before asking for anything. POST sets the password and
+         *     returns a session, because a member who has just proved their mailbox and
+         *     chosen a password has nothing left to prove at a sign-in form.
+         *
+         *     Throttled as a sign-in rather than as a registration: the token is a
+         *     credential, and an unthrottled endpoint that accepts one is somewhere to
+         *     guess at them.
+         */
+        post: operations["accounts_password_setup_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/accounts/reference/": {
@@ -1074,6 +1118,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/evidence/artefacts/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One piece of evidence: look at it, re-check it, remove it. */
+        get: operations["evidence_artefacts_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description One piece of evidence: look at it, re-check it, remove it. */
+        delete: operations["evidence_artefacts_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence/artefacts/{id}/check-link/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Open the link again and report what an outsider gets.
+         *
+         *     Throttled as expensive work: it makes FORGE issue an outbound request
+         *     on demand, and an unthrottled endpoint that does that is a way of
+         *     using the platform to hammer somebody else's server.
+         */
+        post: operations["evidence_artefacts_check_link_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence/contributions/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Evidence attached to a contribution: `/evidence/contributions/<pk>/`. */
+        get: operations["evidence_contributions_list"];
+        put?: never;
+        /** @description Evidence attached to a contribution: `/evidence/contributions/<pk>/`. */
+        post: operations["evidence_contributions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence/projects/{slug}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Evidence attached to a project: `/evidence/projects/<slug>/`. */
+        get: operations["evidence_projects_list"];
+        put?: never;
+        /** @description Evidence attached to a project: `/evidence/projects/<slug>/`. */
+        post: operations["evidence_projects_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mentorship/mentors/": {
         parameters: {
             query?: never;
@@ -1508,6 +1629,15 @@ export interface paths {
         };
         get: operations["projects_list"];
         put?: never;
+        /**
+         * @description Create, then answer with the full project.
+         *
+         *     The write serializer carries only the fields that may be written, so
+         *     responding with it leaves the client without the slug it needs to
+         *     navigate to what it just made, or the readiness checklist it needs to
+         *     show what is still outstanding. Both matter more here than anywhere
+         *     else: a draft is saved early and filled in over days.
+         */
         post: operations["projects_create"];
         delete?: never;
         options?: never;
@@ -2377,6 +2507,7 @@ export interface components {
     schemas: {
         AcceptInvitationRequest: {
             token: string;
+            password: string;
             full_name?: string;
             /** Format: uuid */
             programme_id?: string | null;
@@ -2464,6 +2595,61 @@ export interface components {
          * @enum {string}
          */
         ApplicationStatusEnum: "pending" | "accepted" | "declined" | "withdrawn";
+        Artefact: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly kind: components["schemas"]["ArtefactKindEnum"];
+            readonly kind_display: string;
+            /** @description What this is, in a few words. 'Demo video' tells a reviewer more than the file name ever will. */
+            readonly title: string;
+            /** @description Optional. What to look at, or where to start. */
+            readonly description: string;
+            /**
+             * Format: uri
+             * @description A link to the work. Make sure it is shared so that anyone with the link can open it -- FORGE will check.
+             */
+            readonly url: string;
+            readonly file_url: string | null;
+            readonly original_filename: string;
+            readonly file_size: number | null;
+            readonly is_link: boolean;
+            readonly link_status: components["schemas"]["LinkStatusEnum"];
+            readonly link_status_display: string;
+            readonly link_status_detail: string;
+            /** Format: date-time */
+            readonly link_checked_at: string | null;
+            readonly needs_attention: boolean;
+            readonly added_by: components["schemas"]["PublicUser"];
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `repository` - Code repository
+         *     * `video` - Video or demonstration
+         *     * `document` - Document or report
+         *     * `design` - Design or prototype
+         *     * `dataset` - Data set
+         *     * `deployment` - Live deployment
+         *     * `presentation` - Slides or presentation
+         *     * `image` - Screenshot or image
+         *     * `other` - Something else
+         * @enum {string}
+         */
+        ArtefactKindEnum: "repository" | "video" | "document" | "design" | "dataset" | "deployment" | "presentation" | "image" | "other";
+        /**
+         * @description Creating one. Not a ModelSerializer: the owner is taken from the URL, and
+         *     the link-or-file rule is a model invariant rather than a field rule.
+         */
+        ArtefactWriteRequest: {
+            /** @default other */
+            kind: components["schemas"]["ArtefactKindEnum"];
+            title: string;
+            description?: string;
+            /** Format: uri */
+            url?: string;
+            /** Format: binary */
+            file?: string | null;
+        };
         AttestRequestRequest: {
             confirm: boolean;
             note?: string;
@@ -2735,7 +2921,7 @@ export interface components {
             email: string;
             full_name?: string;
             /**
-             * @description What sort of account this creates. Anything other than 'student' is exempt from the University domain check, which is the whole reason invitations exist.
+             * @description What sort of account this creates. An invited account of any kind is exempt from the University domain check -- being vouched for by a steward is what invitations are for.
              *
              *     * `student` - Student
              *     * `staff` - Academic or administrative staff
@@ -2843,6 +3029,17 @@ export interface components {
          * @enum {string}
          */
         LevelEnum: "certificate" | "diploma" | "undergraduate" | "postgraduate" | "doctoral";
+        /**
+         * @description * `unchecked` - Not checked yet
+         *     * `ok` - Anyone with the link can open it
+         *     * `sign_in_required` - Asks for a sign-in
+         *     * `not_found` - Nothing there
+         *     * `unreachable` - Could not be reached
+         *     * `blocked` - Not a public address
+         *     * `unknown` - Could not be determined
+         * @enum {string}
+         */
+        LinkStatusEnum: "unchecked" | "ok" | "sign_in_required" | "not_found" | "unreachable" | "blocked" | "unknown";
         /** @description The signed-in member's own record, including private fields. */
         Me: {
             /** Format: uuid */
@@ -2896,7 +3093,7 @@ export interface components {
             accepted_conduct_at?: string | null;
             readonly is_verified_member: boolean;
             readonly may_join_projects: boolean;
-            /** @description Set when the platform generated the password. The member is held at the change-password screen until they choose their own, so a credential that has travelled through email does not stay valid. */
+            /** @description Holds the member at the change-password screen until they choose a new one. Nothing sets it during onboarding any more -- new accounts choose their own password through a setup link and so never hold one they did not pick. It remains for the case where a password has to be forced out of use. */
             readonly must_change_password: boolean;
         };
         /** @description A fuller view, for signed-in members looking at each other. */
@@ -3657,6 +3854,19 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["UserSkill"][];
         };
+        /** @description What the set-password screen shows before anybody types anything. */
+        PasswordSetupPreview: {
+            /** Format: email */
+            readonly email: string;
+            readonly full_name: string;
+            readonly reason: string;
+            /** Format: date-time */
+            readonly expires_at: string;
+        };
+        PasswordSetupRequest: {
+            token: string;
+            password: string;
+        };
         PatchedContributionRequest: {
             /** Format: uuid */
             project?: string;
@@ -3786,15 +3996,26 @@ export interface components {
             /** Format: uuid */
             preferred_school?: string | null;
         };
+        /**
+         * @description Creating and editing a proposal.
+         *
+         *     Almost everything is optional, including on create. A proposal is a
+         *     working document that gets filled in over days, and a form that refuses
+         *     to save until it is complete forces students to hold the draft in a
+         *     notes app instead -- which is where half of them abandon it. What is
+         *     actually required is enforced at the point it matters, by
+         *     `submit_for_review`; see `Project.missing_to_submit`.
+         */
         PatchedProjectWriteRequest: {
             title?: string;
             /** @description One or two sentences. This is what appears in listings. */
             summary?: string;
             /** @description What problem does this address, and for whom? */
             problem_statement?: string;
-            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. */
+            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. You can leave this until later -- a proposal is allowed to be an idea before it is a plan. */
             objectives?: string;
             discipline_area_ids?: string[];
+            skill_ids?: string[];
             /** Format: date */
             starts_on?: string | null;
             /**
@@ -3968,6 +4189,7 @@ export interface components {
             readonly stage: number;
             readonly lead: components["schemas"]["PublicUser"];
             readonly discipline_areas: components["schemas"]["DisciplineArea"][];
+            readonly skills_needed: components["schemas"]["Skill"][];
             readonly open_roles: number;
             readonly team_size: number;
             readonly is_cross_disciplinary: boolean;
@@ -3986,8 +4208,8 @@ export interface components {
             readonly created_at: string;
             /** @description What problem does this address, and for whom? */
             problem_statement: string;
-            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. */
-            objectives: string;
+            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. You can leave this until later -- a proposal is allowed to be an idea before it is a plan. */
+            objectives?: string;
             readonly roles: components["schemas"]["ProjectRole"][];
             readonly memberships: components["schemas"]["Membership"][];
             readonly mentor: components["schemas"]["PublicUser"];
@@ -4009,6 +4231,8 @@ export interface components {
             visibility?: components["schemas"]["VisibilityEnum"];
             readonly permitted_transitions: string[];
             readonly my_role: string | null;
+            readonly readiness: components["schemas"]["ProjectReadiness"];
+            readonly artefacts: components["schemas"]["Artefact"][];
             /** Format: date-time */
             submitted_at?: string | null;
             /** Format: date-time */
@@ -4028,6 +4252,7 @@ export interface components {
             readonly stage: number;
             readonly lead: components["schemas"]["PublicUser"];
             readonly discipline_areas: components["schemas"]["DisciplineArea"][];
+            readonly skills_needed: components["schemas"]["Skill"][];
             readonly open_roles: number;
             readonly team_size: number;
             readonly is_cross_disciplinary: boolean;
@@ -4044,6 +4269,15 @@ export interface components {
             last_activity_at?: string;
             /** Format: date-time */
             readonly created_at: string;
+        };
+        /** @description Documents the shape of `Project.readiness` for the schema. */
+        ProjectReadiness: {
+            missing_to_submit: string[];
+            missing_to_recruit: string[];
+            missing_to_complete: string[];
+            can_submit: boolean;
+            can_recruit: boolean;
+            can_complete: boolean;
         };
         ProjectReview: {
             /** Format: uuid */
@@ -4121,14 +4355,24 @@ export interface components {
          * @enum {string}
          */
         ProjectStatusEnum: "draft" | "submitted" | "under_review" | "returned" | "declined" | "recruiting" | "building" | "in_review" | "documenting" | "completed" | "archived" | "abandoned";
+        /**
+         * @description Creating and editing a proposal.
+         *
+         *     Almost everything is optional, including on create. A proposal is a
+         *     working document that gets filled in over days, and a form that refuses
+         *     to save until it is complete forces students to hold the draft in a
+         *     notes app instead -- which is where half of them abandon it. What is
+         *     actually required is enforced at the point it matters, by
+         *     `submit_for_review`; see `Project.missing_to_submit`.
+         */
         ProjectWrite: {
             title: string;
             /** @description One or two sentences. This is what appears in listings. */
-            summary: string;
+            summary?: string;
             /** @description What problem does this address, and for whom? */
-            problem_statement: string;
-            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. */
-            objectives: string;
+            problem_statement?: string;
+            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. You can leave this until later -- a proposal is allowed to be an idea before it is a plan. */
+            objectives?: string;
             /** Format: date */
             starts_on?: string | null;
             /**
@@ -4148,15 +4392,26 @@ export interface components {
             /** @description How the team has agreed to share ownership of what they create. */
             ownership_terms?: string;
         };
+        /**
+         * @description Creating and editing a proposal.
+         *
+         *     Almost everything is optional, including on create. A proposal is a
+         *     working document that gets filled in over days, and a form that refuses
+         *     to save until it is complete forces students to hold the draft in a
+         *     notes app instead -- which is where half of them abandon it. What is
+         *     actually required is enforced at the point it matters, by
+         *     `submit_for_review`; see `Project.missing_to_submit`.
+         */
         ProjectWriteRequest: {
             title: string;
             /** @description One or two sentences. This is what appears in listings. */
-            summary: string;
+            summary?: string;
             /** @description What problem does this address, and for whom? */
-            problem_statement: string;
-            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. */
-            objectives: string;
-            discipline_area_ids: string[];
+            problem_statement?: string;
+            /** @description What will exist at the end that does not exist now? Be concrete: these are the objectives your delivery will be reviewed against. You can leave this until later -- a proposal is allowed to be an idea before it is a plan. */
+            objectives?: string;
+            discipline_area_ids?: string[];
+            skill_ids?: string[];
             /** Format: date */
             starts_on?: string | null;
             /**
@@ -4206,11 +4461,12 @@ export interface components {
         /**
          * @description Joining FORGE.
          *
-         *     There is deliberately no password field. Credentials are generated and
-         *     emailed to the University address, so opening an account requires being
-         *     able to read that mailbox. Letting people choose their own password would
-         *     mean anyone who can guess the shape of a University address can create a
-         *     working account without ever proving they hold it.
+         *     There is deliberately no password field. Registering emails a single-use
+         *     link to the University address and the account has no usable password
+         *     until that link is opened, so opening an account requires being able to
+         *     read that mailbox. A password field here would mean anyone who can guess
+         *     the shape of a University address gets a working account without ever
+         *     proving they hold it.
          */
         RegistrationRequest: {
             /** Format: email */
@@ -4693,7 +4949,7 @@ export interface operations {
         };
         responses: {
             /** @description No response body */
-            202: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4929,7 +5185,7 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description What sort of account this creates. Anything other than 'student' is exempt from the University domain check, which is the whole reason invitations exist.
+                 * @description What sort of account this creates. An invited account of any kind is exempt from the University domain check -- being vouched for by a steward is what invitations are for.
                  *
                  *     * `student` - Student
                  *     * `staff` - Academic or administrative staff
@@ -5468,6 +5724,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UserSkill"];
                 };
+            };
+        };
+    };
+    accounts_password_setup_retrieve: {
+        parameters: {
+            query: {
+                token: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordSetupPreview"];
+                };
+            };
+        };
+    };
+    accounts_password_setup_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordSetupRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PasswordSetupRequest"];
+                "multipart/form-data": components["schemas"]["PasswordSetupRequest"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6557,6 +6858,167 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    evidence_artefacts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A UUID string identifying this artefact. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"];
+                };
+            };
+        };
+    };
+    evidence_artefacts_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A UUID string identifying this artefact. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    evidence_artefacts_check_link_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A UUID string identifying this artefact. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"];
+                };
+            };
+        };
+    };
+    evidence_contributions_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"][];
+                };
+            };
+        };
+    };
+    evidence_contributions_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtefactWriteRequest"];
+                "multipart/form-data": components["schemas"]["ArtefactWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ArtefactWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"];
+                };
+            };
+        };
+    };
+    evidence_projects_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"][];
+                };
+            };
+        };
+    };
+    evidence_projects_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtefactWriteRequest"];
+                "multipart/form-data": components["schemas"]["ArtefactWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ArtefactWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artefact"];
+                };
             };
         };
     };

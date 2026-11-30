@@ -500,10 +500,10 @@ function PasswordCard() {
         </Button>
 
         <p className="text-xs text-muted leading-relaxed">
-          FORGE has no self-service password reset. A reset link is a second
-          credential travelling by email, and your account can already be recovered
-          through the same mailbox. If you are locked out, ask the faculty advisor to
-          reissue your credentials.
+          FORGE has no self-service password reset, on purpose: anybody who can
+          ask for one can ask for somebody else's. If you are locked out, ask the
+          faculty advisor to reset it — your old password stops working at once and
+          a link for choosing a new one is emailed to you.
         </p>
       </div>
     </Card>

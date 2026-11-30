@@ -20,7 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, URLValidator
 from django.db import models
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from forge.accounts.models import DisciplineArea, School, Skill
@@ -49,7 +49,26 @@ class ProjectQuerySet(models.QuerySet):
         ).distinct()
 
     def recruiting(self):
-        return self.filter(status=Project.Status.RECRUITING)
+        """
+        Projects somebody could actually join right now.
+
+        Status alone is not enough: a proposal is approved into RECRUITING
+        before its lead has written any roles, and a recruiting board full of
+        projects with nothing to apply for wastes the time of exactly the
+        students it is meant to serve. So a vacancy is required too.
+        """
+        # A correlated subquery rather than a join-and-annotate: counting
+        # memberships across the join would compare every role's slots
+        # against the project's total team size, so a project with one full
+        # role and one empty one would come out wrong in both directions.
+        vacancies = (
+            ProjectRole.objects
+            .filter(project=OuterRef("pk"), is_open=True)
+            .annotate(filled=Count("memberships",
+                                   filter=Q(memberships__left_at__isnull=True)))
+            .filter(slots__gt=F("filled"))
+        )
+        return self.filter(status=Project.Status.RECRUITING).filter(Exists(vacancies))
 
     def active(self):
         return self.filter(status__in=Project.ACTIVE_STATUSES)
@@ -131,9 +150,17 @@ class Project(BaseModel, SoftDeleteModel):
         help_text="What problem does this address, and for whom?",
     )
     objectives = models.TextField(
-        max_length=4000, validators=[validate_no_html],
+        max_length=4000, blank=True, validators=[validate_no_html],
         help_text="What will exist at the end that does not exist now? Be concrete: "
-                  "these are the objectives your delivery will be reviewed against.",
+                  "these are the objectives your delivery will be reviewed against. "
+                  "You can leave this until later -- a proposal is allowed to be "
+                  "an idea before it is a plan.",
+    )
+    skills_needed = models.ManyToManyField(
+        Skill, blank=True, related_name="needed_by_projects",
+        help_text="The skills this will need, before you have worked out who does "
+                  "what. Roles come later; this is what lets the right people find "
+                  "the project in the meantime.",
     )
     discipline_areas = models.ManyToManyField(DisciplineArea, related_name="projects")
     lead = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
@@ -236,6 +263,90 @@ class Project(BaseModel, SoftDeleteModel):
 
     def can_transition_to(self, status: str) -> bool:
         return status in self.TRANSITIONS.get(self.status, ())
+
+    # -- readiness ----------------------------------------------------------
+    #
+    # A proposal does not have to arrive finished. A student with a real
+    # problem and no plan yet is exactly who this platform is for, and a form
+    # that refuses them until every field is filled turns a half-formed good
+    # idea into no idea at all. So the requirements are staged: enough to be
+    # reviewed, then enough to recruit, then enough to be called complete.
+    #
+    # Each gate asks only for what the *next* step genuinely cannot proceed
+    # without. A reviewer cannot judge a proposal with no problem statement.
+    # Nobody can apply for a role that does not exist. A completed project
+    # with no evidence is a claim, not a record.
+
+    def missing_to_submit(self) -> list[str]:
+        """
+        What still has to be filled in before a reviewer can look at this.
+
+        Three things, which together are the whole of "what is it, what does
+        it solve, and what will it take": a summary, a problem statement, and
+        the skills it needs. Objectives, dates, effort and roles are all
+        allowed to come later.
+        """
+        # Phrased without commas: these get joined into a sentence by
+        # `_and_list`, and an item containing its own comma turns the list
+        # into something nobody can parse.
+        missing = []
+        if not self.title.strip():
+            missing.append("a title")
+        if not self.summary.strip():
+            missing.append("a one-line summary of what it is")
+        if not self.problem_statement.strip():
+            missing.append("the problem it solves")
+        if self.pk and not self.skills_needed.exists():
+            missing.append("at least one skill it will need")
+        if self.pk and not self.discipline_areas.exists():
+            missing.append("at least one discipline area")
+        return missing
+
+    def missing_to_recruit(self) -> list[str]:
+        """
+        What is needed before the project can actually take applications.
+
+        A role, and nothing else. Until one exists the project is approved
+        and listed but has nothing for anyone to apply to, which is why
+        `ProjectQuerySet.recruiting` leaves it out of the recruiting board.
+        """
+        # The unsaved case matters: a proposal being built in a form has no
+        # pk yet, so the related manager cannot be asked.
+        if not self.pk or not self.roles.exists():
+            return ["at least one role to advertise"]
+        return []
+
+    def missing_to_complete(self) -> list[str]:
+        """
+        What is needed before this can be called finished.
+
+        Objectives become required here rather than at proposal: completion
+        is reviewed *against* them, so by this point there has to be
+        something to review against. And evidence, because a completed
+        project with nothing to look at cannot be confirmed by anybody.
+        """
+        missing = []
+        if not self.objectives.strip():
+            missing.append("the objectives this is to be judged against")
+        if self.pk and not self.artefacts.exists():
+            missing.append("at least one piece of evidence such as a "
+                           "repository or a demonstration video")
+        return missing
+
+    @property
+    def readiness(self) -> dict:
+        """The whole picture, for a checklist the lead can work through."""
+        to_submit = self.missing_to_submit()
+        to_recruit = self.missing_to_recruit()
+        to_complete = self.missing_to_complete()
+        return {
+            "missing_to_submit": to_submit,
+            "missing_to_recruit": to_recruit,
+            "missing_to_complete": to_complete,
+            "can_submit": not to_submit,
+            "can_recruit": not to_recruit,
+            "can_complete": not to_complete,
+        }
 
     @property
     def active_members(self):

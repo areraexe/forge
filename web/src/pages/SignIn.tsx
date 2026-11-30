@@ -6,6 +6,7 @@ import { useReference } from "@/api/queries";
 import { useAuth } from "@/features/auth/useAuth";
 import { AuthFooter, AuthHeading, AuthLayout } from "@/components/layout/AuthLayout";
 import { Button, Field, FormError, Input } from "@/components/ui";
+import { AFTER_SIGN_IN } from "@/features/auth/afterSignIn";
 
 export function SignIn() {
   const { signIn, status } = useAuth();
@@ -20,7 +21,7 @@ export function SignIn() {
   const [problem, setProblem] = useState<"unverified" | "locked" | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (status === "authenticated") return <Navigate to="/dashboard" replace />;
+  if (status === "authenticated") return <Navigate to={AFTER_SIGN_IN} replace />;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -29,7 +30,7 @@ export function SignIn() {
     setProblem(null);
     try {
       await signIn(email, password);
-      const from = (location.state as { from?: string } | null)?.from ?? "/dashboard";
+      const from = (location.state as { from?: string } | null)?.from ?? AFTER_SIGN_IN;
       navigate(from, { replace: true });
     } catch (caught) {
       const failure = toForgeError(caught);
@@ -73,7 +74,7 @@ export function SignIn() {
         {problem === "locked" ? (
           <p className="rounded-lg border border-ember-300 bg-ember-50 px-3.5 py-2.5 text-sm text-ember-800 dark:border-ember-700 dark:bg-ember-700/15 dark:text-ember-200">
             The lock lifts on its own. If you cannot wait, a faculty advisor can clear
-            it and email you fresh credentials.
+            it, or reset your password and email you a link for choosing a new one.
           </p>
         ) : null}
 
@@ -111,10 +112,11 @@ export function SignIn() {
         </Field>
 
         {/*
-          Not "Forgot password?" — FORGE has no self-service reset, by design.
-          A reset link is a second credential travelling by email, and the
-          account is already recoverable through the same mailbox. Linking to
-          a flow that does not exist would be worse than saying so plainly.
+          Not "Forgot password?" — FORGE has no self-service reset, by design:
+          anybody who can ask for one can ask for somebody else's. A steward
+          resets it instead, which retires the old password at once and emails
+          a link for choosing a new one. Linking to a flow that does not exist
+          would be worse than saying so plainly.
         */}
         <div className="flex justify-end -mt-1">
           <Link

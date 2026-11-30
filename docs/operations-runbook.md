@@ -100,10 +100,11 @@ holder their own trail, and a steward can see it in the admin. Check:
 
 1. Were the extra downloads marked `was_holder = False`? Then a steward took
    them, and the trail names who.
-2. If they were marked as the holder, the account is compromised. Reissue
-   credentials (**Administration → Members → Reissue credentials**), which
-   invalidates the current password, and check the audit log for what else
-   that session did.
+2. If they were marked as the holder, the account is compromised. Reset the
+   password (**Administration → Members → Reset password**), which makes the
+   current one unusable immediately rather than when the member next reads
+   their email, and emails them a link for choosing a new one. Then check the
+   audit log for what else that session did.
 
 A downloaded copy carries the timestamp it was issued at, in small type at the
 bottom left. If a suspect copy is produced, that stamp identifies which

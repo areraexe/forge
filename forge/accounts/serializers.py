@@ -143,11 +143,12 @@ class RegistrationSerializer(serializers.Serializer):
     """
     Joining FORGE.
 
-    There is deliberately no password field. Credentials are generated and
-    emailed to the University address, so opening an account requires being
-    able to read that mailbox. Letting people choose their own password would
-    mean anyone who can guess the shape of a University address can create a
-    working account without ever proving they hold it.
+    There is deliberately no password field. Registering emails a single-use
+    link to the University address and the account has no usable password
+    until that link is opened, so opening an account requires being able to
+    read that mailbox. A password field here would mean anyone who can guess
+    the shape of a University address gets a working account without ever
+    proving they hold it.
     """
 
     email = serializers.EmailField()
@@ -170,8 +171,9 @@ class RegistrationSerializer(serializers.Serializer):
         if not User.is_university_email(value):
             raise serializers.ValidationError(
                 "Register with your Open University of Kenya email address. If you "
-                "are staff, an alumnus or an external partner, ask a FORGE steward "
-                "to invite you instead."
+                "do not have one -- because you are staff, an alumnus or an "
+                "external partner, or because your University mailbox is not "
+                "working -- ask a FORGE steward to invite you instead."
             )
         # Deliberately the same wording as success would produce, because
         # whether an address is registered is not something an anonymous caller
@@ -181,6 +183,7 @@ class RegistrationSerializer(serializers.Serializer):
 
 class AcceptInvitationSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=128)
+    password = serializers.CharField(write_only=True, min_length=10)
     full_name = serializers.CharField(max_length=160, required=False, allow_blank=True)
     programme_id = serializers.PrimaryKeyRelatedField(
         queryset=Programme.objects.filter(is_active=True), source="programme",
@@ -189,6 +192,12 @@ class AcceptInvitationSerializer(serializers.Serializer):
     year_of_study = serializers.IntegerField(required=False, allow_null=True,
                                              min_value=1, max_value=9)
     public_slug = serializers.SlugField(required=False, allow_blank=True, max_length=40)
+
+    def validate_password(self, value: str) -> str:
+        # No user exists yet, so the similarity checks have nothing to compare
+        # against; the strength and common-password checks still apply.
+        validate_password(value)
+        return value
 
 
 class InvitationSerializer(serializers.ModelSerializer):
@@ -230,6 +239,30 @@ class InvitationPreviewSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
     invited_by_name = serializers.CharField(read_only=True)
     expires_at = serializers.DateTimeField(read_only=True)
+
+
+class PasswordSetupPreviewSerializer(serializers.Serializer):
+    """What the set-password screen shows before anybody types anything."""
+
+    email = serializers.EmailField(read_only=True)
+    full_name = serializers.CharField(read_only=True)
+    reason = serializers.CharField(read_only=True)
+    expires_at = serializers.DateTimeField(read_only=True)
+
+
+class PasswordSetupSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=128)
+    password = serializers.CharField(write_only=True, min_length=10)
+
+    def validate(self, attrs):
+        # Resolved here so the strength check can see the account and reject a
+        # password that is merely the member's own name or address back again.
+        # A bad token surfaces as the same error the view would raise anyway.
+        from .services import peek_password_setup
+
+        setup = peek_password_setup(attrs["token"])
+        validate_password(attrs["password"], setup.user)
+        return attrs
 
 
 class VerifyEmailSerializer(serializers.Serializer):

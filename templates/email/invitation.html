@@ -23,11 +23,12 @@
     </p>
   {% endif %}
   <p style="margin:0;font-size:13px;color:#64748b;">
-    This link works for {{ days }} days and can be used once.
+    This link works for {{ days }} days and can be used once. You choose your own
+    password on that page — there is no temporary one to wait for.
   </p>
 {% endblock %}
 {% block action %}
-  {% with action_label="Accept the invitation" %}
+  {% with action_label="Accept and choose a password" %}
     {% include "email/_button.html" %}
   {% endwith %}
 {% endblock %}

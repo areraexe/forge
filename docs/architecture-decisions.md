@@ -262,3 +262,140 @@ a placeholder somebody forgot to replace.
 heavy gradient, and every section of it reads correctly with the images absent.
 They are WebP at reduced width: the originals were ten times the weight of the
 entire JavaScript bundle. Credits in `web/public/img/CREDITS.md`.
+
+## 17. Onboarding is a setup link, and the domain rule guards only the open door
+
+**Decision.** Nobody types a password into the registration form. Registering
+creates an account with an *unusable* password and emails a single-use link;
+opening that link is where the password is chosen, and the same action
+verifies the address, activates the account and returns a session. An invited
+member chooses their password on the accept screen instead, because the
+invitation link already proved the mailbox.
+
+Separately, the University-domain rule applies only to self-registration. A
+steward may invite anybody, of any account kind, on any address.
+
+**What this replaced.** FORGE previously generated a password, emailed it, and
+held the member at a change-password screen until they replaced it. The domain
+rule applied to student accounts unconditionally, invitation or not.
+
+**Why the link.** Both designs prove the mailbox. They differ in what is left
+behind in it. A mailed password stays valid in the inbox indefinitely — until
+somebody gets round to replacing it, which the platform cannot observe — while
+a link expires on its own, works once, and grants exactly one power. The
+generated password was also worse to use: it is read off a phone and typed
+into a laptop, and the first person to try it dropped a character. A password
+nobody can transcribe defends against nothing.
+
+The stronger property is the gap between registering and setting a password.
+There is now nothing in it: `set_unusable_password()` stores a marker no hash
+can match, so there is no interval during which the account has a credential
+anybody could arrive at, guess or reuse.
+
+**Why the domain rule moved.** The rule exists because anybody on the internet
+can reach the registration form, so there the mailbox is the only evidence
+going. That reasoning does not extend to invitations. An invitation is a named
+steward putting their name to a person, recorded in a row that says who —
+different evidence, and sufficient here. Applying the domain rule to
+invitations as well left stewards unable to enrol the people invitations exist
+for, and produced a genuine dead end: a student invitation to a non-University
+address could be issued and then never accepted, because `register_student`
+exempted it and `User.clean` did not.
+
+`User.onboarding` records which route each account came in by, so the
+distinction survives in the data rather than being inferred. You can still ask
+which student accounts rest on a proven mailbox and which rest on a steward's
+word — the question the old rule was trying to answer, now answerable without
+refusing the enrolment.
+
+**Cost.** A steward's judgement is now load-bearing for student accounts on
+non-University addresses. The controls on that are that only stewards can
+invite, every invitation records its issuer, and the accounts it creates are
+marked. That is an audit trail rather than a prevention, which is the correct
+trade when the alternative prevents legitimate enrolment.
+
+## 18. A proposal may arrive unfinished; the requirements are staged
+
+**Decision.** Submitting a proposal for review requires three things: what it
+is, what problem it solves, and what skills it will need. Objectives, dates,
+an effort estimate and roles are all optional at that point. Each later gate
+asks for what it genuinely cannot proceed without:
+
+| Gate | Requires |
+|---|---|
+| Submit for review | title, summary, problem statement, ≥1 skill, ≥1 discipline area |
+| Appear on the recruiting board | ≥1 role with a vacancy |
+| Be marked complete | objectives, and ≥1 piece of evidence |
+
+`Project.readiness` exposes all three lists, and the project page shows them
+as a checklist to everybody, not only the lead.
+
+**Why.** A student with a real problem and no plan yet is exactly who FORGE
+is for. Demanding objectives and a staffing structure before a mentor has
+looked at the idea asks for the output of the thinking the reviewer is there
+to help with, and the result is not a better proposal — it is no proposal,
+because the draft stays in a notes app where half of them are abandoned.
+
+Objectives moved to the completion gate rather than being dropped, because
+that is where they are actually used: delivery is reviewed *against* them.
+Roles moved to the recruiting gate for the same reason — nobody can apply to
+a role that does not exist, and the reviewer's feedback often changes what
+the team should be.
+
+**The consequence that had to be handled.** A project can now reach the end
+of its life never having had objectives. If editing had continued to stop at
+`BUILDING`, the one field such a project needed would have been the one field
+it could no longer reach, and it could never be completed by anybody. So
+`IN_REVIEW` and `DOCUMENTING` allow objectives to be *filled in* but not
+rewritten: the original reason for the lock — that what a team was judged on
+must not change after it was judged — is untouched.
+
+**Cost.** The recruiting board had to learn to exclude approved projects with
+no roles yet, or it would fill with entries nobody can apply to. That is a
+correlated subquery rather than a join, because counting memberships across
+the join compares each role's slots against the whole team size.
+
+## 19. Evidence is checked for public access, not merely collected
+
+**Decision.** A project or contribution carries `Artefact` rows: a link or an
+uploaded file, with a kind, a title and a description. Every link is opened
+by the server as an anonymous visitor and the result is stored and shown.
+Completion requires at least one artefact.
+
+**Why check.** The commonest way evidence fails is a Google Drive link shared
+with the author only. The author cannot see the problem — their browser is
+signed in as the owner — so it is discovered by the mentor who was asked to
+confirm the work, which is the worst possible person and the worst possible
+moment. Checking moves that discovery to the student, immediately.
+
+**Why status codes are not enough.** Drive, Dropbox, OneDrive and Notion do
+not answer a private link with 403. They answer with a valid 200 HTML page
+saying "Request access". So the opening bytes of the body are matched against
+a list of sign-in fingerprints, maintained as plain strings rather than a
+scoring heuristic: a missed marker tells a student their private link is fine,
+which is the whole bug, while a false positive only tells them to re-check a
+link that works. The failure modes are not symmetric, so the matching is not
+clever.
+
+**Why a failed check does not block the save.** The check is advice and is
+sometimes wrong — a site that blocks unknown clients, a slow host, a service
+nobody has taught us about. Refusing the save would let a false positive stop
+somebody recording real work. The warning is loud, and the reviewer sees it
+too, which puts it in front of both people who can act on it.
+
+**The security cost, and what was done about it.** Fetching user-supplied URLs
+server-side is a request forgery primitive, and this host runs twenty other
+client domains plus a metadata service at 169.254.169.254. Three independent
+gates: resolved addresses are checked against the private ranges before any
+connection; the check is repeated on every redirect, because a public URL can
+redirect to a private one; and it is repeated once more at the socket, which
+closes the DNS-rebinding window where a hostname resolves publicly during the
+check and privately at connect time. Credentials and proxies are never sent —
+the entire question is what a stranger sees.
+
+Uploads carry their own version of the same problem. They are served from the
+API origin, which is where the Django admin session cookie lives, so SVG is
+not an accepted format — it is markup that can carry script, and an upload
+field that accepts it is stored cross-site scripting. `/media/` additionally
+sends `X-Content-Type-Options: nosniff` and a `sandbox` Content-Security-Policy,
+so anything that did slip through renders as nothing.

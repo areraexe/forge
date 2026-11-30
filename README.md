@@ -107,11 +107,13 @@ record signed with an Ed25519 key, and anyone — an employer, with no account �
 can verify it against a public key published by the platform. See
 [docs/verifying-a-portfolio.md](docs/verifying-a-portfolio.md).
 
-**Access control** (`docs/access-and-abuse.md`). Students never choose a
-password — credentials are generated and emailed to the University address, so
+**Access control** (`docs/access-and-abuse.md`). Nobody types a password into
+the registration form. Registering emails a single-use link to the University
+address and the account has no usable password until that link is opened, so
 opening an account requires being able to read that mailbox. Sign-in carries
-two rate limits and an escalating lockout. Staff, alumni and partners join by
-invitation, issued by a named steward.
+two rate limits and an escalating lockout. Anyone the open route excludes —
+staff, alumni, partners, and students whose University mailbox is not working
+— joins by invitation from a named steward, on any address.
 
 **Recognition** (`forge/recognition/`). Levels and leaderboards are computed
 from the ledger and can be rebuilt from scratch. Nothing here can be set by

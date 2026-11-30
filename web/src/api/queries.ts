@@ -16,6 +16,7 @@ import { api } from "./client";
 import type {
   AdminOverview,
   Application,
+  Artefact,
   Certificate,
   Contribution,
   EmailLog,
@@ -56,6 +57,8 @@ export const keys = {
 
   projects: (params?: unknown) => ["projects", params] as const,
   project: (slug: string) => ["project", slug] as const,
+  projectArtefacts: (slug: string) => ["artefacts", "project", slug] as const,
+  contributionArtefacts: (id: string) => ["artefacts", "contribution", id] as const,
   projectTeam: (slug: string) => ["project", slug, "team"] as const,
   projectHistory: (slug: string) => ["project", slug, "history"] as const,
   projectReviews: (slug: string) => ["project", slug, "reviews"] as const,
@@ -173,6 +176,70 @@ export const useApplications = (params?: Record<string, unknown>) =>
     queryKey: keys.applications(params),
     queryFn: () => get<Page<Application>>("/projects/applications/", params),
   });
+
+/**
+ * Evidence attached to a project or a contribution.
+ *
+ * Project detail already embeds its artefacts, so these exist for the panel
+ * that needs to refetch after an upload without pulling the whole project
+ * back down, and for contributions, which have no detail endpoint of their
+ * own that carries them.
+ */
+export const useProjectArtefacts = (slug: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.projectArtefacts(slug),
+    queryFn: () => get<Artefact[]>(`/evidence/projects/${slug}/`),
+    enabled,
+  });
+
+export const useContributionArtefacts = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.contributionArtefacts(id),
+    queryFn: () => get<Artefact[]>(`/evidence/contributions/${id}/`),
+    enabled,
+  });
+
+export function useEvidenceMutations(
+  target: { projectSlug?: string; contributionId?: string },
+) {
+  const queryClient = useQueryClient();
+  const base = target.projectSlug
+    ? `/evidence/projects/${target.projectSlug}/`
+    : `/evidence/contributions/${target.contributionId}/`;
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["artefacts"] });
+    // The project detail embeds its artefacts, and the readiness checklist
+    // turns on whether any exist — both go stale the moment one is added.
+    void queryClient.invalidateQueries({ queryKey: ["project"] });
+  };
+
+  return {
+    add: useMutation({
+      mutationFn: (body: FormData | Record<string, unknown>) =>
+        api
+          .post<Artefact>(base, body, {
+            // An upload has to go as multipart; a link is ordinary JSON.
+            // axios sets the boundary itself when given FormData, so the
+            // header is left off deliberately rather than forgotten.
+            headers: body instanceof FormData
+              ? { "Content-Type": "multipart/form-data" }
+              : undefined,
+          })
+          .then((r) => r.data),
+      onSuccess: invalidate,
+    }),
+    recheck: useMutation({
+      mutationFn: (id: string) =>
+        api.post<Artefact>(`/evidence/artefacts/${id}/check-link/`).then((r) => r.data),
+      onSuccess: invalidate,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => api.delete(`/evidence/artefacts/${id}/`),
+      onSuccess: invalidate,
+    }),
+  };
+}
 
 export function useProjectMutations(slug?: string) {
   const queryClient = useQueryClient();

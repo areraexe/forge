@@ -445,9 +445,9 @@ export function Landing() {
 
               {!signedIn ? (
                 <p className="mt-5 text-xs text-navy-400 max-w-md mx-auto leading-relaxed">
-                  You do not pick a password. We email your sign-in details to your
-                  University address, so only somebody who can read that mailbox can
-                  open the account.
+                  You pick your password from a link we email to your University
+                  address, so only somebody who can read that mailbox can open the
+                  account.
                 </p>
               ) : null}
             </div>

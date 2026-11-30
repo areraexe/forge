@@ -116,16 +116,77 @@ class ProjectViewSet(viewsets.ModelViewSet):
         # they cannot log contributions against their own project.
         Membership.objects.create(project=project, user=self.request.user, is_lead=True)
 
+    def create(self, request, *args, **kwargs):
+        """
+        Create, then answer with the full project.
+
+        The write serializer carries only the fields that may be written, so
+        responding with it leaves the client without the slug it needs to
+        navigate to what it just made, or the readiness checklist it needs to
+        show what is still outstanding. Both matter more here than anywhere
+        else: a draft is saved early and filled in over days.
+        """
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        return Response(
+            ProjectDetailSerializer(serializer.instance,
+                                    context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        instance.refresh_from_db()
+        return Response(
+            ProjectDetailSerializer(instance,
+                                    context=self.get_serializer_context()).data
+        )
+
+    #: Stages at which a project is freely editable.
+    EDITABLE_STATUSES = {
+        Project.Status.DRAFT, Project.Status.RETURNED,
+        Project.Status.RECRUITING, Project.Status.BUILDING,
+    }
+    #: Stages at which only unwritten objectives may still be filled in.
+    #:
+    #: Objectives are not required to propose but are required to complete,
+    #: so a project can reach the end of its life never having had any. If
+    #: editing simply stopped at BUILDING, that project could never be
+    #: finished: the field it needs would be the one field it could not
+    #: reach. Filling a blank is allowed; rewriting is not.
+    LATE_OBJECTIVE_STATUSES = {Project.Status.IN_REVIEW, Project.Status.DOCUMENTING}
+
     def perform_update(self, serializer):
         project = self.get_object()
         if not project.may_manage(self.request.user):
             raise NotEligible("Only the project lead may edit this project.")
-        if project.status not in {Project.Status.DRAFT, Project.Status.RETURNED,
-                                  Project.Status.RECRUITING, Project.Status.BUILDING}:
-            raise NotEligible(
-                "A project at this stage cannot be edited. The objectives a team "
-                "delivered against must stay as they were reviewed."
-            )
+
+        if project.status not in self.EDITABLE_STATUSES:
+            if project.status not in self.LATE_OBJECTIVE_STATUSES:
+                raise NotEligible(
+                    "A project at this stage cannot be edited. What a team "
+                    "delivered against must stay as it was reviewed."
+                )
+            # Late in the life of a project, the only thing still open is a
+            # set of objectives that was never written down.
+            changing = set(serializer.validated_data) - {"objectives"}
+            if changing:
+                raise NotEligible(
+                    "At this stage only the objectives can still be set, and "
+                    "only if they were never written. What a team delivered "
+                    "against must stay as it was reviewed."
+                )
+            if project.objectives.strip():
+                raise NotEligible(
+                    "The objectives have already been written, and the work has "
+                    "been reviewed against them. Rewriting them now would change "
+                    "what the team was judged on after the fact."
+                )
         serializer.save()
 
     # -- lifecycle ----------------------------------------------------------
